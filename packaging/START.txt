@@ -1,0 +1,24 @@
+TunePort · Windows 10/11 x64
+
+Распакуйте ZIP в отдельную папку и запустите TunePort.exe.
+Для начала нажмите «Как перенести музыку?» на главном экране.
+Для обновления закройте TunePort и распакуйте новый архив либо запустите
+новый установщик, если использовали установочную версию.
+
+Обе версии используют один профиль Windows: %APPDATA%\TunePort\desktop.
+В ZIP нет вашего профиля. При удалении программы профиль остаётся на компьютере.
+Если вы не хотите сохранять вход, выйдите из Spotify в TunePort перед удалением.
+
+Extract the ZIP to a separate folder and run TunePort.exe.
+Open the help guide on the home screen to get started.
+To update, close TunePort and extract the new ZIP or run the new installer
+if you used the installed version.
+
+Both editions share the same Windows profile: %APPDATA%\TunePort\desktop.
+The ZIP does not contain your profile. Uninstalling keeps local data.
+To remove your saved sign-in, disconnect Spotify in TunePort before uninstalling.
+
+Microsoft Edge WebView2 Runtime (Evergreen):
+https://developer.microsoft.com/microsoft-edge/webview2/
+
+© 2026 Krusha24 · GPL-3.0-only · See LICENSE and THIRD_PARTY_NOTICES.txt

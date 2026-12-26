@@ -1,0 +1,21 @@
+{
+  "RT_GROUP_ICON": {
+    "#1": { "0000": "icon.ico" }
+  },
+  "RT_VERSION": {
+    "#1": {
+      "0409": {
+        "info": {
+          "0409": {
+            "CompanyName": "Krusha24",
+            "FileDescription": "TunePort",
+            "InternalName": "TunePort",
+            "LegalCopyright": "© 2026 Krusha24",
+            "OriginalFilename": "TunePort.exe",
+            "ProductName": "TunePort"
+          }
+        }
+      }
+    }
+  }
+}

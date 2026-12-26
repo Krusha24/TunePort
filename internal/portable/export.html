@@ -1,0 +1,71 @@
+<!doctype html>
+<html lang="{{tr "ru" "en"}}"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="referrer" content="no-referrer">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; base-uri 'none'">
+<title>TunePort · Spotify Free</title>
+<style>
+body{background:#111116;color:#f4f2fc;max-width:970px;margin:40px auto;padding:0 4vw;font:15px/1.5 system-ui;color-scheme:dark}
+header{color:#bea5ff;font-weight:700}h1{letter-spacing:-1px}p,small{color:#b9b5ca}
+button,a,input,select{font:inherit;color:inherit;border-radius:9px;background:#24232d;padding:8px 12px;border:1px solid #353440;max-width:100%;box-sizing:border-box}
+button,a,select{cursor:pointer}a{display:inline-block;text-decoration:none;color:#c5b1ff}button:hover,a:hover{background:#393449}
+button:disabled{opacity:.45;cursor:default}.open,#save{background:#44d887;color:#122219;font-weight:600}
+section,article{border-top:1px solid #353440;display:flex;gap:9px;align-items:center;flex-wrap:wrap;padding:16px 0}
+section{position:sticky;top:0;background:#111116f7;z-index:1}
+article[hidden],a[hidden]{display:none}strong{flex:1 1 280px;overflow-wrap:anywhere}
+select,input{flex:1 1 240px;min-width:0}select{width:100%}article div{width:100%;display:flex;gap:8px;flex-wrap:wrap}
+textarea{width:98%;height:9em}label{cursor:pointer}#info{color:#b69dff}
+</style></head><body>
+<header>TunePort / Spotify Free</header><h1>{{tr "В любимые треки" "Add to Liked Songs"}} · {{len .}}</h1>
+<p>{{tr "Откройте запись в Spotify и нажмите «+», чтобы добавить её в любимые. Войти нужно только в Spotify. Этот файл сам не меняет библиотеку." "Open a track in Spotify and click + to add it to Liked Songs. Only Spotify requires sign-in. This file cannot change your library."}}</p>
+<p>{{tr "Если прямой ссылки нет, выберите вариант или воспользуйтесь поиском. Можно вставить ссылку из Spotify. Скачайте выбранные ссылки до закрытия — правки действуют только в этой вкладке." "If a link is missing, choose a match, search or paste a Spotify link. Download your selections before closing this tab. Changes are not saved."}}</p>
+<section><b id="count"></b><button id="save">{{tr "Скачать ссылки TXT" "Download links as TXT"}}</button><button id="copy">{{tr "Скопировать ссылки" "Copy links"}}</button><label><input id="missing" type="checkbox"> {{tr "Без ссылки" "Missing links"}}</label>
+<input type="search" id="filter" placeholder="{{tr "Поиск по списку" "Search list"}}"><small id="info" role="status"></small></section>
+<textarea hidden id="text" readonly></textarea>
+{{range $i,$e:=.}}
+<article><strong>{{if .Source.Artist}}{{.Source.Artist}} — {{end}}{{if .Source.Title}}{{.Source.Title}}{{else}}{{tr "Трек" "Track"}} {{.Source.ID}}{{end}}</strong>
+{{if .Search}}<a href="{{.Search}}" target="_blank" rel="noopener noreferrer">{{tr "Поиск Spotify" "Search Spotify"}} ↗</a><a href="{{.Google}}" target="_blank" rel="noopener noreferrer">Google ↗</a>{{end}}
+<a class="open" {{if .Selected}}href="https://open.spotify.com/track/{{.Selected}}"{{else}}hidden{{end}} target="_blank" rel="noopener noreferrer">{{tr "Открыть" "Open"}} ↗</a>
+<div><select aria-label="{{tr "Выбор записи" "Select track"}}"><option value="">{{tr "Без прямой ссылки" "No direct link"}}</option>{{range .Options}}<option value="{{.ID}}" {{if eq $e.Selected .ID}}selected{{end}}>{{.Name}}</option>{{end}}</select>
+<input type="text" placeholder="{{tr "Вставить ссылку на трек Spotify" "Paste Spotify track link"}}" aria-label="{{tr "Ссылка на трек" "Track link"}}"></div></article>
+{{end}}
+<script>
+const $=id=>document.getElementById(id),base='https://open.spotify.com/track/';
+const rows=[...document.querySelectorAll('article')].map(el=>({el,select:el.querySelector('select'),input:el.querySelector('input'),open:el.querySelector('.open'),name:el.querySelector('strong').textContent.toLowerCase()}));
+let text='';
+function update(){
+ const links=new Set(),q=$('filter').value.toLowerCase();
+ for(const r of rows){
+  const id=r.select.value;
+  if(id)links.add(base+id);
+  r.el.hidden=!!(id&&$('missing').checked)||!r.name.includes(q);
+ }
+ text=[...links].join('\r\n');
+ $('count').textContent={{tr "Уникальных ссылок: " "Unique links: "}}+links.size;
+ $('save').disabled=$('copy').disabled=!text;
+ $('text').hidden=true;$('info').textContent='';
+}
+for(const r of rows){
+ r.select.onchange=()=>{
+  r.open.hidden=!r.select.value;r.open.href=base+r.select.value;
+  r.input.value='';r.input.setCustomValidity('');update();
+ };
+ r.input.oninput=()=>{
+  const v=r.input.value.trim(),m=v.match(/^https:\/\/open\.spotify\.com\/(?:intl-[a-z-]+\/)?track\/([A-Za-z0-9]{22})\/?(?:[?#].*)?$/);
+  r.input.setCustomValidity(v&&!m?{{tr "Нужна ссылка https://open.spotify.com/track/…" "Enter a https://open.spotify.com/track/… link"}}:'');
+  if(!m){if(v)r.input.reportValidity();return}
+  if(![...r.select.options].some(o=>o.value===m[1]))r.select.add(new Option({{tr "Ссылка вручную · " "Pasted link · "}}+r.select.options.length,m[1]));
+  r.select.value=m[1];r.select.onchange();
+ };
+}
+$('filter').oninput=$('missing').onchange=update;
+$('save').onclick=()=>{
+ const a=document.createElement('a');a.download='TunePort-Spotify.txt';
+ a.href=URL.createObjectURL(new Blob([text],{type:'text/plain;charset=utf-8'}));a.click();setTimeout(()=>URL.revokeObjectURL(a.href),1500);
+};
+$('copy').onclick=async()=>{
+ try{await navigator.clipboard.writeText(text);$('info').textContent={{tr "Скопировано" "Copied"}}}
+ catch{$('text').value=text;$('text').hidden=false;$('text').select();$('info').textContent={{tr "Нажмите Ctrl+C" "Press Ctrl+C"}}}
+};
+update()
+</script></body></html>

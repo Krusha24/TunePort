@@ -1,0 +1,101 @@
+<!doctype html>
+<html lang="ru"><meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>TunePort · Поиск</title>
+<style>
+body{background:#11141a;color:#f3f6fa;max-width:1000px;margin:3em auto;padding:0 4vw;font:16px/1.55 system-ui}
+header,a{color:#8ef4bd}small,p{color:#b9c2d0}article{border-top:1px solid #343941;padding:1.2em 0}
+summary{cursor:pointer}strong{color:#ffd573}section{margin:.5em 0;padding:.6em 1em;border-radius:8px;background:#202631}
+input[type=search]{display:block;background:#202631;color:white;border:1px solid #545960;width:100%;padding:.8em;border-radius:10px;font:inherit}
+span{float:right;color:#8ef4bd}a{margin-right:1em}article[hidden]{display:none}
+button,.paste{padding:.55em .8em;background:#202631;color:#f3f6fa;border:1px solid #545960;border-radius:8px;font:inherit;margin:.4em 0}
+button{cursor:pointer}.paste{width:min(90%,32em)}.links a{display:inline-block}
+</style>
+<header>TUNEPORT / ПОИСК В SPOTIFY</header>
+<h1>Подбор записей · {{len .Rows}}</h1>
+{{if .Stats}}<section><strong>Расход за этот запуск</strong><br>{{.Stats}}</section>{{end}}
+<p>Откройте трек для сравнения. Google ищет по исполнителю и названию. Этот отчёт не изменяет библиотеку.</p>
+<input id="q" type="search" placeholder="Найти трек или исполнителя">
+<label><input type="checkbox" id="manual"> Только без автоматического выбора</label>
+<p>Скопируйте результаты Google (Ctrl+A, Ctrl+C) и вставьте в поле нужной песни. Сохраняются только ссылки на треки Spotify. Первые три новых ID можно проверить через Spotify в TunePort.</p>
+<button id="save" disabled>Скачать ссылки JSON</button>
+{{range .Rows}}
+<article data-status="{{.Status}}">
+<span>{{if .Pending}}ожидает уточнения{{else}}{{.Status}}{{end}}</span><strong>{{.Source.Artist}} — {{.Source.Title}}</strong>
+<br><small>{{.Source.Album}} · {{.Note}}</small><br>
+{{range .Hints}}<small>{{.Provider}}: {{.Recording.Artist}} — {{.Recording.Title}} {{.ISRC}}</small><br>{{end}}
+{{range .Warnings}}<small>{{.}}</small><br>{{end}}
+<a class="google" href="{{.Google}}" target="_blank" rel="noreferrer">Искать в Google ↗</a>
+<input class="paste" autocomplete="off" placeholder="Вставьте ссылки или выдачу Google (Ctrl+V)">
+<div class="links">{{range .Links}}<a href="{{.}}">{{.}}</a>{{end}}</div>
+<small role="status"></small>
+{{range .Unavailable}}
+<section><strong>{{if and .Track.Restrictions (eq .Track.Restrictions.Reason "market")}}Недоступно в регионе аккаунта{{else}}Недоступно в Spotify{{end}}</strong><br>
+<a href="https://open.spotify.com/track/{{.Track.ID}}" target="_blank" rel="noreferrer">{{artist .}} — {{.Track.Name}}</a>
+<small>{{.Track.ExternalIDs.ISRC}} · исключено из выбора</small></section>
+{{end}}
+<details {{if ne .Status "auto"}}open{{end}}><summary>Кандидаты: {{len .Candidates}}</summary>
+{{range .Candidates}}
+<section><span>{{printf "%.2f" .Rating.Score}}</span>
+<a href="https://open.spotify.com/track/{{.Track.ID}}" target="_blank" rel="noreferrer">{{artist .}} — {{.Track.Name}}</a>
+<br><small>{{.Track.Album.Name}}{{with .Track.Album.ReleaseDate}} · Релиз: {{.}}{{end}} · {{.Origin}} · {{.Track.ExternalIDs.ISRC}} · {{if .Rating.Alias}}Вариант имени исполнителя · {{end}}{{join .Rating.Reasons " · "}}</small></section>
+{{end}}</details></article>
+{{end}}
+<script>
+const field=document.querySelector('#q'), manual=document.querySelector('#manual');
+function filter(){const q=field.value.toLowerCase();for(const el of document.querySelectorAll('article')){
+el.hidden=(manual.checked && el.dataset.status==='auto') || !el.textContent.toLowerCase().includes(q);
+}}
+field.oninput=manual.onchange=filter;
+const save=document.querySelector('#save'), groups=new Map();
+function track(raw){
+ try{
+  let u=new URL(raw);
+  if(/^www\.google\.[a-z.]+$/.test(u.hostname)&&u.pathname==='/url')u=new URL(u.searchParams.get('q')||u.searchParams.get('url'));
+  if(u.origin!=='https://open.spotify.com'||u.username||u.password)return;
+  const m=u.pathname.match(/^\/(?:intl-[a-z-]+\/)?track\/([a-zA-Z0-9]{22})\/?$/);
+  if(m)return 'https://open.spotify.com/track/'+m[1];
+ }catch{}
+}
+function update(){
+ let count=0;
+ for(const group of groups.values())count+=group.size;
+ save.disabled=!count;save.textContent='Скачать ссылки JSON · '+count;
+}
+for(const el of document.querySelectorAll('article')){
+ const q=new URL(el.querySelector('.google').href).searchParams.get('q');
+ const box=el.querySelector('.links'),status=el.querySelector('[role=status]');
+ if(!groups.has(q))groups.set(q,new Set());
+ const links=groups.get(q);
+ function draw(){
+  box.replaceChildren();
+  for(const url of links){
+   const a=document.createElement('a'),del=document.createElement('button');
+   a.href=url;a.textContent=url.split('/').pop()+' ↗';a.target='_blank';a.rel='noreferrer';
+   del.textContent='Удалить';del.onclick=()=>{links.delete(url);draw()};
+   const row=document.createElement('div');row.append(a,del);box.append(row);
+  }
+  status.textContent=links.size?'Непроверенных ссылок: '+links.size:'';
+  update();
+ }
+ function add(values){
+  const valid=values.map(track).filter(Boolean);
+  valid.forEach(v=>links.add(v));draw();return valid.length;
+ }
+ add([...box.querySelectorAll('a')].map(a=>a.href));
+ el.querySelector('.paste').onpaste=e=>{
+  e.preventDefault();
+  const data=e.clipboardData,tmp=document.createElement('template');
+  tmp.innerHTML=data.getData('text/html');
+  const urls=[...tmp.content.querySelectorAll('a[href]')].map(a=>a.getAttribute('href'));
+  urls.push(...(data.getData('text/plain').match(/https:\/\/[^\s<>"']+/g)||[]));
+  if(!add(urls))status.textContent='Ссылки не найдены. Скопируйте адрес трека Spotify.';
+ };
+}
+save.onclick=()=>{
+ const data=Object.fromEntries([...groups].filter(([,v])=>v.size).map(([k,v])=>[k,[...v]]));
+ const a=document.createElement('a');
+ a.href=URL.createObjectURL(new Blob([JSON.stringify(data,null,2)],{type:'application/json'}));
+ a.download='tuneport-links.json';a.click();setTimeout(()=>URL.revokeObjectURL(a.href),1000);
+};
+</script></html>

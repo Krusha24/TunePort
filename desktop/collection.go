@@ -1,0 +1,216 @@
+package main
+
+import (
+	"bytes"
+	"crypto/rand"
+	"encoding/json"
+	"errors"
+	"io"
+	"os"
+	"path/filepath"
+	"strings"
+
+	"tuneport/internal/yandex"
+)
+
+const maxCollectionBytes = 32 << 20
+
+// Keep only the public track schema, including when re-exporting older imports.
+func cleanTrack(t *yandex.Track) {
+	t.URL = ""
+	if t.ID != "" && len(t.ID) <= 20 && strings.Trim(t.ID, "0123456789") == "" {
+		t.URL = "https://music.yandex.ru/track/" + t.ID
+	}
+	if strings.ContainsAny(t.CoverURI, "?#") {
+		t.CoverURI = ""
+	}
+}
+
+func readCollectionFile(r io.Reader) ([]byte, error) {
+	b, err := io.ReadAll(io.LimitReader(r, maxCollectionBytes+1))
+	if err != nil {
+		return nil, errors.New("Не удалось прочитать файл коллекции")
+	}
+	if len(b) > maxCollectionBytes {
+		return nil, errors.New("Размер коллекции превышает 32 МиБ")
+	}
+	dec := json.NewDecoder(bytes.NewReader(bytes.TrimPrefix(b, []byte{0xef, 0xbb, 0xbf})))
+	invalid := errors.New("Нужен JSON со списком треков TunePort")
+	if tok, err := dec.Token(); err != nil || tok != json.Delim('[') {
+		return nil, invalid
+	}
+	var tracks []yandex.Track
+	for dec.More() {
+		if len(tracks) >= 100000 {
+			return nil, errors.New("В коллекции больше 100 000 позиций")
+		}
+		var t yandex.Track
+		if dec.Decode(&t) != nil {
+			return nil, invalid
+		}
+		cleanTrack(&t)
+		tracks = append(tracks, t)
+	}
+	if tok, err := dec.Token(); err != nil || tok != json.Delim(']') {
+		return nil, invalid
+	}
+	if _, err := dec.Token(); err != io.EOF {
+		return nil, invalid
+	}
+	return json.Marshal(tracks)
+}
+
+type Collection struct {
+	ID        string
+	Tracks    []LibraryTrack
+	Selected  []int // nil = select all on import; [] = explicitly deselected
+	Recovered bool
+}
+
+type collectionFile struct {
+	ID        string
+	Original  json.RawMessage
+	Recovered bool
+}
+
+type selectionFile struct {
+	ID       string
+	Selected []int
+}
+
+func (a *App) collectionPath() string { return filepath.Join(a.dir, "collection.json") }
+func (a *App) selectionPath() string  { return filepath.Join(a.dir, "collection-selection.json") }
+
+func parseCollection(b []byte) ([]LibraryTrack, []json.RawMessage, error) {
+	var tracks []LibraryTrack
+	if json.Unmarshal(b, &tracks) != nil || len(tracks) == 0 {
+		return nil, nil, errors.New("Нужен JSON со списком треков TunePort")
+	}
+	valid := false
+	for i := range tracks {
+		tracks[i].Order = i + 1
+		if tracks[i].Title != "" && tracks[i].Artist != "" {
+			valid = true
+		}
+	}
+	if !valid {
+		return nil, nil, errors.New("Не найдены названия треков и исполнители")
+	}
+	var original []json.RawMessage
+	if err := json.Unmarshal(b, &original); err != nil {
+		return nil, nil, err
+	}
+	return tracks, original, nil
+}
+
+func (a *App) replaceCollection(b []byte, recovered bool) (*Collection, error) {
+	tracks, original, err := parseCollection(b)
+	if err != nil {
+		return nil, err
+	}
+	id := rand.Text()
+	if err := writeFile(a.collectionPath(), collectionFile{id, b, recovered}); err != nil {
+		return nil, err
+	}
+	a.imported, a.collectionID, a.pickSequence = original, id, 0
+	return &Collection{ID: id, Tracks: tracks, Recovered: recovered}, nil
+}
+
+func (a *App) LoadCollection() (*Collection, error) {
+	a.work.Lock()
+	defer a.work.Unlock()
+	b, err := os.ReadFile(a.collectionPath())
+	if errors.Is(err, os.ErrNotExist) {
+		// Earlier builds retained only the input of searches. Do not merge
+		// jobs or mistake a selection with gaps for the whole library.
+		items, err := a.localHistory()
+		if err != nil {
+			return nil, err
+		}
+		for _, item := range items {
+			if item.Kind != "job" {
+				continue
+			}
+			var d localData
+			if err := a.readLocal(item.ID, ".data", &d); err != nil {
+				return nil, err
+			}
+			if len(d.Source) == 0 || len(d.Source) != item.Total {
+				return nil, nil
+			}
+			for i, s := range d.Source {
+				if s.Order != i+1 {
+					return nil, nil
+				}
+			}
+			raw, err := json.Marshal(d.Source)
+			if err != nil {
+				return nil, err
+			}
+			return a.replaceCollection(raw, true)
+		}
+		return nil, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	var saved collectionFile
+	if err := json.Unmarshal(b, &saved); err != nil {
+		return nil, errors.New("Не удалось прочитать сохранённую коллекцию")
+	}
+	if saved.ID == "" {
+		return nil, nil
+	}
+	tracks, original, err := parseCollection(saved.Original)
+	if err != nil {
+		return nil, err
+	}
+	var choice selectionFile
+	if data, err := os.ReadFile(a.selectionPath()); err == nil {
+		if err := json.Unmarshal(data, &choice); err != nil {
+			return nil, errors.New("Не удалось восстановить выделение треков")
+		}
+	} else if !errors.Is(err, os.ErrNotExist) {
+		return nil, err
+	}
+	out := &Collection{ID: saved.ID, Tracks: tracks, Recovered: saved.Recovered}
+	if choice.ID == saved.ID {
+		out.Selected = choice.Selected
+	}
+	a.imported, a.collectionID, a.pickSequence = original, saved.ID, 0
+	return out, nil
+}
+
+// Store only positions on selection changes. Duplicate recordings are independent.
+func (a *App) SaveSelection(id string, sequence int, orders []int) error {
+	a.work.Lock()
+	defer a.work.Unlock()
+	if id == "" || id != a.collectionID || sequence <= a.pickSequence {
+		return nil
+	}
+	for _, n := range orders {
+		if n < 1 || n > len(a.imported) {
+			return errors.New("Коллекция изменилась")
+		}
+	}
+	if orders == nil {
+		orders = []int{}
+	}
+	if err := writeFile(a.selectionPath(), selectionFile{id, orders}); err != nil {
+		return err
+	}
+	a.pickSequence = sequence
+	return nil
+}
+
+func (a *App) clearCollection() error {
+	// An empty marker prevents re-importing a deleted collection from history.
+	if err := writeFile(a.collectionPath(), collectionFile{}); err != nil {
+		return err
+	}
+	a.imported, a.collectionID, a.pickSequence = nil, "", 0
+	if err := os.Remove(a.selectionPath()); err != nil && !errors.Is(err, os.ErrNotExist) {
+		return err
+	}
+	return nil
+}
