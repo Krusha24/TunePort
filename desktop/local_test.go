@@ -48,7 +48,7 @@ func TestLocalHistoryRestart(t *testing.T) {
 	if _, err := a.PasteTrack(0, "spotify:track:"+manual); err != nil {
 		t.Fatal(err)
 	}
-	if err := a.SaveReview([]string{manual}, true); err != nil {
+	if err := a.SaveReview([]string{manual}, true, nil); err != nil {
 		t.Fatal(err)
 	}
 	f, err = os.OpenFile(a.localPath(id, ".jsonl"), os.O_APPEND|os.O_WRONLY, 0600)
@@ -80,6 +80,32 @@ func TestLocalHistoryRestart(t *testing.T) {
 	files, _ := os.ReadDir(dir)
 	if len(files) != 0 {
 		t.Fatal(files)
+	}
+}
+
+func TestOfflineReviewMarks(t *testing.T) {
+	a := App{dir: t.TempDir()}
+	id := strings.Repeat("x", 22)
+	row := search.Result{Status: "review", Candidates: []search.Candidate{{Origin: "ListenBrainz", Track: spotify.Track{ID: id}}}}
+	if _, err := a.beginReview([]search.Result{row, row, row, row}); err != nil {
+		t.Fatal(err)
+	}
+	// Identical source tracks can have different decisions.
+	choices := []string{"", "", id, id}
+	if err := a.SaveReview(choices, true, []string{"skip", "", "last", ""}); err != nil {
+		t.Fatal(err)
+	}
+	restart := App{dir: a.dir}
+	view, err := restart.OpenLocal(a.active)
+	if err != nil || strings.Join(view.Marks, "/") != "skip//last/" || !view.Duplicates {
+		t.Fatal(view, err)
+	}
+	if err := writeFile(a.localPath(a.active, ".edits"), edits{Choices: map[int]string{0: "", 2: id}}); err != nil {
+		t.Fatal(err)
+	}
+	view, err = restart.OpenLocal(a.active)
+	if err != nil || strings.Join(view.Marks, "/") != "legacy///" || view.Choices[2] != id {
+		t.Fatal(view, err)
 	}
 }
 

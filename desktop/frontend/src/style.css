@@ -1629,6 +1629,25 @@ progress::-webkit-progress-value {
 .reviewActions button {
   font-size: 13px;
 }
+.reviewActions .undoBulk { color: var(--accent); padding-inline: 0; }
+.bulkReview { text-align: left; }
+.bulkReview h2 { margin-bottom: 16px; }
+.bulkReview label {
+  margin-block: 12px;
+  line-height: 1.4;
+  font-size: 14px;
+  cursor: pointer;
+}
+.bulkReview select { margin-left: auto; width: auto; max-width: 70%; }
+.bulkReview input { flex: none; accent-color: var(--accent); }
+.bulkReview [role=status] {
+  border-top: 1px solid var(--line);
+  margin-top: 16px;
+  padding-top: 14px;
+}
+.bulkReview small { display: block; margin-top: 4px; }
+.bulkReview .legacyWarning { color: #efbb82; }
+.bulkReview .row { justify-content: flex-end; }
 .exports {
   flex-wrap: wrap;
   gap: 8px;

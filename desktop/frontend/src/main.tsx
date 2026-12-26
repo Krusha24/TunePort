@@ -42,6 +42,8 @@ import { api, type Collection, type DataKind, type DataUsage, type LocalEntry, t
 import '@fontsource-variable/inter'
 import './style.css'
 import { version } from '../package.json'
+import { BulkReview, undoable } from './BulkReview'
+import type { ReviewMark } from './api'
 import { changeLanguage, collator, language, locale, message, preference, tr, type Language } from './i18n'
 
 const defaults: Settings = {
@@ -577,6 +579,8 @@ function App() {
   const [spotifyWait, setSpotifyWait] = useState<SpotifyWait | null>(null)
   const [state, setState] = useState<SearchState | null>(null),
     [choices, choose] = useState<string[]>([])
+  const [marks, setMarks] = useState<ReviewMark[]>([])
+  const savingReview = useRef(Promise.resolve())
   const [history, setHistory] = useState<Transfer[]>([]),
     [finished, finish] = useState<Transfer | null>(null)
   const [local, setLocal] = useState<LocalEntry[]>([])
@@ -757,6 +761,7 @@ function App() {
     setStep(n)
   }
   function clearResults() {
+    setMarks([])
     setState(null)
     choose([])
     finish(null)
@@ -770,6 +775,7 @@ function App() {
     setExportPath('')
     tick({ done: 0, calls: 0, total, label: '' })
     try {
+      await savingReview.current
       await fn()
     } catch (e) {
       warn(String(e) === 'context canceled' ? tr('Операция остановлена') : String(e))
@@ -863,6 +869,9 @@ function App() {
   const chartHits = results.filter(r => r.candidates?.some(c => c.origin === 'Kworb')).length
   const listenHits = results.filter(r => r.candidates?.some(c => c.origin === 'ListenBrainz')).length
   const pastedHits = results.filter(r => r.candidates?.some(c => c.origin === 'pasted')).length
+  const bulkAllowed = state?.offline && !state.saved?.Source && !state.saved?.ID?.startsWith('copy-') && listenHits + chartHits > 0
+  const undoCount = bulkAllowed ? marks.filter(undoable).length : 0
+  const bulkCount = summary ? marks.filter(m => undoable(m) || m === 'bulk').length : 0
   const categories = useMemo(() => results.map((r, i) =>
     r.pending ? 'pending' : !r.candidates?.length ? 'missing' : choices[i] ? 'chosen' : 'undecided'
   ), [state?.Rows, choices])
@@ -917,6 +926,7 @@ function App() {
     run(free ? tr('Ищем ссылки без входа') : tr('Открываем список'), async () => {
       const rows = free ? await api.FreeSearch(selected) : await api.Review(file ? [] : selected)
       if (!rows?.length) return
+      setMarks(rows.map(r => r.status === 'skipped' ? 'skip' : ''))
       setDuplicates(!!s.KeepDuplicates)
       finish(null)
       setState({
@@ -938,17 +948,45 @@ function App() {
   function output(kind: 'copy' | 'txt' | 'draft' | 'missing' | 'undecided') {
     run(kind === 'copy' ? tr('Копируем ссылки') : tr('Сохраняем файл'), async () => {
       setExportPath('')
-      const path = await api.Output(kind, choices, duplicates)
+      const path = await api.Output(kind, choices, duplicates, marks)
       if (kind === 'copy') {
         setRecopied(copied > 0)
         setCopied(totalLinks)
       } else setExportPath(path)
     })
   }
-  function selectID(i: number, id: string) {
-    const updated = choices.map((v, n) => (n === i ? id : v))
+  function saveReview(updated: string[], nextMarks: ReviewMark[], keep: boolean) {
     choose(updated)
-    api.SaveReview(updated, duplicates).catch(e => warn(String(e)))
+    setMarks(nextMarks)
+    // Keep rapid manual edits in order, and finish them before changing the active review.
+    savingReview.current = savingReview.current.then(() => api.SaveReview(updated, keep, nextMarks))
+      .catch(e => warn(String(e)))
+  }
+  function selectID(i: number, id: string) {
+    const updated = choices.slice(), nextMarks = marks.slice()
+    updated[i] = id
+    if (marks.length) nextMarks[i] = id ? '' : 'skip'
+    saveReview(updated, nextMarks, duplicates)
+  }
+  function applyBulk(positions: number[] | null) {
+    const updated = choices.slice()
+    const nextMarks = marks.map((mark, i): ReviewMark => {
+      if (!undoable(mark)) return mark
+      if (positions) return 'bulk'
+      updated[i] = ''
+      return mark === 'lastLegacy' ? 'legacy' : ''
+    })
+    for (const i of positions || []) {
+      updated[i] = results[i].candidates![0].track.id
+      nextMarks[i] = marks[i] === 'legacy' ? 'lastLegacy' : 'last'
+    }
+    run(tr('Сохраняем'), async () => {
+      await api.SaveReview(updated, duplicates, nextMarks)
+      choose(updated)
+      setMarks(nextMarks)
+      setEdit(-1)
+      paginate(0)
+    })
   }
   async function paste(i: number) {
     try {
@@ -1019,6 +1057,7 @@ function App() {
             return r.status === 'auto' ? r.candidates![0].track.id : ''
           }),
         )
+        setMarks([])
         setState({ ...result, saved: saved?.Source ? {
           ...saved, ID: result.JobID || saved.ID, Resume: true,
         } : undefined })
@@ -1051,7 +1090,7 @@ function App() {
     run(tr('Открываем сохранённые треки'), () => restoreLocal(id))
   }
   async function restoreLocal(id: string) {
-    const { Rows, Choices, Duplicates, ...saved } = await api.OpenLocal(id)
+    const { Rows, Choices, Marks, Duplicates, ...saved } = await api.OpenLocal(id)
     const complete = Rows?.filter(r => !r.pending).length || 0
     const partial = saved.Source && complete < saved.Source.length
     clearResults()
@@ -1060,6 +1099,7 @@ function App() {
       Notice: partial ? tr('Поиск не завершён.') : '',
     })
     choose(Choices || [])
+    setMarks(Marks || Rows?.map(r => r.status === 'skipped' ? 'skip' : '') || [])
     setDuplicates(Duplicates)
     next(2)
   }
@@ -1068,6 +1108,7 @@ function App() {
     pick(ids)
     api.SaveSelection(libraryID.current, ++pickSequence.current, [...ids]).catch(e => warn(tr('Не удалось сохранить выделение: {0}', message(String(e)))))
     setState(null)
+    setMarks([])
     finish(null)
     choose([])
     setStep(1)
@@ -1320,7 +1361,7 @@ function App() {
                 <Comparison key={choices[i]} result={r} chosen={choices[i]} close={() => setEdit(-1)}
                   decide={(id) => {
                     selectID(i, id)
-                    const pos = visible.findIndex(row => row.i > i && !results[row.i].pending && results[row.i].status !== 'auto' && !choices[row.i])
+                    const pos = visible.findIndex(row => row.i > i && !results[row.i].pending && results[row.i].status !== 'auto' && !choices[row.i] && marks[row.i] !== 'skip')
                     setAddress('')
                     setLinkError('')
                     setEdit(pos < 0 ? -1 : visible[pos].i)
@@ -1356,7 +1397,9 @@ function App() {
             )}
             {edit !== i && !!r.candidates?.length && !r.pending && (
               <div className="choiceStatus">
-                {candidate ? <span><Check />{r.status === 'auto' && candidate === r.candidates[0] ? tr('Автовыбор') : tr('Выбрано')}</span> : tr('Не выбрано')}
+                {candidate ? <span><Check />{undoable(marks[i]) || marks[i] === 'bulk' ? tr('Массовый выбор') :
+                  r.status === 'auto' && candidate === r.candidates[0] ? tr('Автовыбор') : tr('Выбрано')}</span> :
+                  marks[i] === 'skip' ? tr('Пропущено вручную') : tr('Не выбрано')}
                 {candidate?.origin === 'pasted' ? tr(' · Ссылка вручную, доступность не проверена') :
                   ['Kworb', 'ListenBrainz'].includes((candidate || r.candidates[0]).origin || '') &&
                   ` · ${(candidate || r.candidates[0]).origin}${candidate ? '' : ' · ' + tr('Проверить в Spotify')}`}
@@ -1691,6 +1734,13 @@ function App() {
                     listenHits && provider !== 'pasted' ? tr('ListenBrainz даёт только ссылки. Откройте их в Spotify и выберите нужные записи.') : tr('Выберите нужные версии. Остальные треки можно пропустить.')}
                 </small>}
                 <div className="reviewActions">
+                  {bulkAllowed && !!undecided && <button className="soft" onClick={() => confirm('bulk')}>
+                    <Check />{tr('Массовый выбор')}
+                  </button>}
+                  {!!undoCount && <button className="undoBulk" onClick={() => applyBulk(null)}
+                    title={tr('Отменить последний массовый выбор')}>
+                    <RotateCcw />{tr('Отменить выбор · {0}', number(undoCount))}
+                  </button>}
                 {state.offline && !state.saved?.Source && !state.saved?.ID?.startsWith('copy-') && missingCharts > 0 &&
                   <button className="soft" onClick={findMissing} title={tr('Сопоставить пропуски с публичными чартами Kworb. Проверка может занять несколько минут.')}>
                     <Search />{tr('Поискать в Kworb ·')} {number(missingCharts)}
@@ -1701,7 +1751,7 @@ function App() {
                       checked={duplicates}
                       onChange={(e) => {
                         setDuplicates(e.target.checked)
-                        if (results.length) api.SaveReview(choices, e.target.checked).catch(err => warn(String(err)))
+                        if (results.length) saveReview(choices, marks, e.target.checked)
                       }}
                     />
                       {tr('Оставить повторы')}{accepted.length > chosen && ` · ${number(accepted.length - chosen)}`}
@@ -1764,7 +1814,8 @@ function App() {
                     <span>{selectionLabel}</span>
                   </div>
                   <progress aria-label={tr('Доля выбранных позиций')} value={accepted.length} max={Math.max(1, totalPositions)} />
-                  <small>{tr('Автовыбор:')} {number(autoPicked)} {tr('· Вручную:')} {number(accepted.length - autoPicked)}
+                  <small>{tr('Автовыбор:')} {number(autoPicked)} {tr('· Вручную:')} {number(accepted.length - autoPicked - bulkCount)}
+                    {!!bulkCount && tr(' · Массовый выбор: {0}', number(bulkCount))}
                     {accepted.length > chosen && tr(' · С учётом повторов')}</small>
                   {([['undecided', tr('Вариант не выбран'), undecided], ['missing', tr('Без вариантов'), missing]] as const)
                     .map(([group, label, count]) => count > 0 && (
@@ -2145,6 +2196,10 @@ function App() {
                   </div>
                 </>}
               </div>
+            ) : dialog === 'bulk' ? (
+              <BulkReview rows={results} choices={choices} marks={marks}
+                filtered={query.trim() || provider !== 'all' || reviewFilter !== 'all' ? visible : null}
+                cancel={() => confirm('')} apply={applyBulk} />
             ) : dialog === 'free' ? (
               <>
                 <h2>{tr('Без входа в Spotify')}</h2>

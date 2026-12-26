@@ -40,7 +40,7 @@ func (a *App) Review(src []search.Source) ([]search.Result, error) {
 		}
 		for i := range rows {
 			r := &rows[i]
-			if len(r.Candidates) == 0 || !portable.Usable(r.Candidates[0].Track) || r.Pending {
+			if r.Status != "skipped" && (len(r.Candidates) == 0 || !portable.Usable(r.Candidates[0].Track) || r.Pending) {
 				r.Status = "review"
 			}
 			var valid []search.Candidate
@@ -224,7 +224,7 @@ func (a *App) unselectedJSON(draft []search.Result, withOptions bool) ([]byte, e
 	return json.Marshal(tracks)
 }
 
-func (a *App) Output(kind string, choices []string, duplicates bool) (string, error) {
+func (a *App) Output(kind string, choices []string, duplicates bool, marks []string) (string, error) {
 	a.work.Lock()
 	defer a.work.Unlock()
 	links, draft, err := reviewOutput(a.rows, choices, duplicates)
@@ -260,7 +260,11 @@ func (a *App) Output(kind string, choices []string, duplicates bool) (string, er
 		name, ext = "TunePort-Review", ".jsonl"
 		var b bytes.Buffer
 		enc := json.NewEncoder(&b)
-		for _, row := range draft {
+		for i, row := range draft {
+			// A portable draft must not turn every untouched row into a skip.
+			if row.Status == "skipped" && i < len(marks) && marks[i] == "" {
+				row.Status = "review"
+			}
 			portable.CleanDraft(&row)
 			if err := enc.Encode(row); err != nil {
 				return "", err

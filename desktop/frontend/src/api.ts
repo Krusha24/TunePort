@@ -39,8 +39,10 @@ export type LocalEntry = {
 export type SavedReview = {
   ID: string; SearchAfter: string
   Source: Source[] | null; Rows: Result[] | null; Choices: string[] | null
+  Marks?: ReviewMark[] | null
   Duplicates: boolean; Resume: boolean; Mode: string; Catalogs: boolean; Manual: boolean
 }
+export type ReviewMark = '' | 'skip' | 'legacy' | 'bulk' | 'last' | 'lastLegacy'
 export type Candidate = {
   origin?: string
   track: {
@@ -63,7 +65,7 @@ export type Result = {
 }
 export type SearchState = {
   JobID?: string
-  saved?: Omit<SavedReview, 'Rows' | 'Choices' | 'Duplicates'>
+  saved?: Omit<SavedReview, 'Rows' | 'Choices' | 'Duplicates' | 'Marks'>
   Paused?: boolean
   BudgetReached?: boolean
   RetryAt?: string
@@ -86,7 +88,7 @@ interface Backend {
   FindMissing(): Promise<Result[]>
   OpenSearch(index: number, google: boolean): Promise<void>
   PasteTrack(index: number, link: string): Promise<Candidate>
-  Output(kind: string, choices: string[], duplicates: boolean): Promise<string>
+  Output(kind: string, choices: string[], duplicates: boolean, marks: ReviewMark[]): Promise<string>
   Settings(): Promise<Settings>
   SaveSettings(s: Settings): Promise<void>
   DataUsage(clientID: string): Promise<DataUsage>
@@ -111,7 +113,7 @@ interface Backend {
   CanResume(id: string): Promise<boolean>
   CopyLocal(id: string): Promise<number>
   DeleteLocal(id: string): Promise<void>
-  SaveReview(choices: string[], duplicates: boolean): Promise<void>
+  SaveReview(choices: string[], duplicates: boolean, marks: ReviewMark[]): Promise<void>
   Undo(when: string): Promise<void>
 }
 declare global {

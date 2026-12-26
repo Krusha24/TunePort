@@ -38,6 +38,8 @@ type localData struct {
 type edits struct {
 	Choices    map[int]string
 	Duplicates bool
+	// Offline review positions never move, even when Kworb adds candidates.
+	Marks []string `json:",omitempty"`
 }
 
 type SavedReview struct {
@@ -45,6 +47,7 @@ type SavedReview struct {
 	Rows                                 []search.Result
 	Source                               []search.Source
 	Choices                              []string
+	Marks                                []string
 	Duplicates, Resume, Manual, Catalogs bool
 	Mode                                 string
 }
@@ -257,7 +260,7 @@ func (a *App) snapshot(kind string, rows []search.Result, links int, duplicates 
 	return id, a.record(entry, localData{Rows: rows})
 }
 
-func (a *App) SaveReview(choices []string, duplicates bool) error {
+func (a *App) SaveReview(choices []string, duplicates bool, marks []string) error {
 	a.work.Lock()
 	defer a.work.Unlock()
 	if a.active == "" {
@@ -267,6 +270,12 @@ func (a *App) SaveReview(choices []string, duplicates bool) error {
 		return err
 	}
 	e := edits{Choices: map[int]string{}, Duplicates: duplicates}
+	if strings.HasPrefix(a.active, "review-") {
+		if len(marks) != len(choices) {
+			return errors.New("Обновите результаты поиска")
+		}
+		e.Marks = marks
+	}
 	for i, row := range a.rows {
 		if !row.Pending {
 			key := i
@@ -297,6 +306,19 @@ func (a *App) saved(id string) (SavedReview, error) {
 	}
 	out.Duplicates = e.Duplicates
 	out.Rows = data.Rows
+	if strings.HasPrefix(id, "review-") {
+		out.Marks = make([]string, len(out.Rows))
+		for i, r := range out.Rows {
+			if i < len(e.Marks) {
+				out.Marks[i] = e.Marks[i]
+			} else if r.Status == "skipped" {
+				out.Marks[i] = "skip"
+			} else if choice, edited := e.Choices[i]; edited && choice == "" {
+				// Old saves wrote an empty choice for every unselected row.
+				out.Marks[i] = "legacy"
+			}
+		}
+	}
 	if len(data.Source) > 0 {
 		rows := make([]search.Result, len(data.Source))
 		if err := restore(a.localPath(id, ".jsonl"), data.Source, rows); err != nil {
