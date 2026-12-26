@@ -1,4 +1,13 @@
 export const english = {
+  "Проверить обновления": "Check for updates",
+  "Проверка обновлений по кнопке запрашивает последний публичный релиз на GitHub без авторизации.": "When you check for updates, TunePort requests the latest public release from GitHub without signing in.",
+  "Проверяем GitHub…": "Checking GitHub…",
+  "Обновлений нет": "No updates available",
+  "Публичный релиз пока недоступен.": "No public release is available yet.",
+  "GitHub ограничил запросы. Попробуйте позже.": "GitHub rate limit reached. Try again later.",
+  "Не удалось проверить обновления. Проверьте подключение и повторите попытку.": "Could not check for updates. Check your connection and try again.",
+  "Доступна версия {0}": "Version {0} is available",
+  "Открыть релиз на GitHub": "View release on GitHub",
   "О программе": "About",
   "Перенос коллекций из Яндекс Музыки в Spotify.": "Transfer collections from Yandex Music to Spotify.",
   "Лицензия кода": "Code license",

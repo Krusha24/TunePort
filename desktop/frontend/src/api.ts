@@ -74,7 +74,12 @@ export type SearchState = {
   Hits: number
   Notice: string
 }
+export type UpdateResult =
+  | { Status: 'available'; Version: string }
+  | { Status: 'current' | 'unavailable' | 'limited' | 'failed' }
+
 interface Backend {
+  CheckForUpdates(current: string): Promise<UpdateResult>
   SetLanguage(language: 'ru' | 'en'): Promise<void>
   Review(src: Source[]): Promise<Result[] | null>
   FreeSearch(src: Source[]): Promise<Result[]>

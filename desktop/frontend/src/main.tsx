@@ -38,7 +38,7 @@ import {
   Unplug,
   X,
 } from 'lucide-react'
-import { api, type Collection, type DataKind, type DataUsage, type LocalEntry, type Result, type Settings, type Source, type Transfer, type SearchState } from './api'
+import { api, type Collection, type DataKind, type DataUsage, type LocalEntry, type Result, type Settings, type Source, type Transfer, type SearchState, type UpdateResult } from './api'
 import '@fontsource-variable/inter'
 import './style.css'
 import { version } from '../package.json'
@@ -606,6 +606,16 @@ function App() {
   const [usage, setUsage] = useState<DataUsage | null>(null)
   const [purge, setPurge] = useState<DataKind | null>(null)
   const [savedSettings, setSavedSettings] = useState(false)
+  const [release, setRelease] = useState<UpdateResult | { Status: 'idle' | 'checking' }>({ Status: 'idle' })
+  async function checkUpdates() {
+    if (!api || release.Status === 'checking') return
+    setRelease({ Status: 'checking' })
+    try {
+      setRelease(await api.CheckForUpdates(version))
+    } catch {
+      setRelease({ Status: 'failed' })
+    }
+  }
   const [savedValues, setSavedValues] = useState(defaults)
   const changed = (Object.keys(defaults) as (keyof Settings)[]).some(key => s[key] !== savedValues[key])
   const [dialog, setDialog] = useState(''),
@@ -1967,6 +1977,7 @@ function App() {
                     <p>{tr('Яндекс получает запросы плейлиста, сведений о треках и обложек. Из архива TunePort читает только music/likes.json. Архив и пароль остаются на компьютере.')}</p>
                     <p>{tr('Поиск в Spotify использует данные треков. Если включено уточнение, TunePort также отправляет названия и исполнителей в Deezer и iTunes.')}</p>
                     <p>{tr('При поиске без входа ListenBrainz получает названия, исполнителей и альбомы. Для поиска по Kworb TunePort загружает публичные чарты и сравнивает записи на компьютере.')}</p>
+                    <p>{tr('Проверка обновлений по кнопке запрашивает последний публичный релиз на GitHub без авторизации.')}</p>
                     <p>{tr('Windows защищает сохранённый вход Spotify. Файлы коллекции, истории и экспорта TunePort не шифрует.')}</p>
                   </details>
                   {!usage && !error && <p>{tr('Подсчитываем объём данных…')}</p>}
@@ -2006,8 +2017,8 @@ function App() {
                   <button className="soft" onClick={() => navigation(2)}><History />{tr('Открыть историю')}</button>
                 </>}
                 <footer>
-                  {changed || savedSettings ? <small role="status">{!validBudget(s.Budget) ? tr('Проверьте лимит в разделе «Поиск и перенос»') :
-                    changed ? tr('Есть несохранённые изменения') : tr('Настройки сохранены')}</small> :
+                  {changed ? <small role="status">{!validBudget(s.Budget) ? tr('Проверьте лимит в разделе «Поиск и перенос»') :
+                    tr('Есть несохранённые изменения')}</small> :
                     <button className="aboutLink" onClick={() => confirm('about')}>{tr('О программе')} · {version}</button>}
                   {changed && <button onClick={() => {setS(savedValues); setSavedSettings(false)}}>{tr('Отменить правки')}</button>}
                   <button
@@ -2072,6 +2083,24 @@ function App() {
                 <img src="/tuneport.png" width="56" height="56" alt="" />
                 <h2>TunePort · {version}</h2>
                 <p>{tr('Перенос коллекций из Яндекс Музыки в Spotify.')}</p>
+                <div className="updateCheck">
+                  <button className="soft" disabled={!api || release.Status === 'checking'} onClick={checkUpdates}>
+                    {release.Status === 'checking' ? <LoaderCircle className="spin" /> : <RotateCcw />}
+                    {release.Status === 'checking' ? tr('Проверяем GitHub…') : tr('Проверить обновления')}
+                  </button>
+                  <div role="status">
+                    {release.Status === 'available' && <>
+                      <strong>{tr('Доступна версия {0}', release.Version)}</strong>
+                      <button className="dashboardLink" onClick={() => window.runtime.BrowserOpenURL(
+                        `https://github.com/Krusha24/TunePort/releases/tag/v${release.Version}`
+                      )}>{tr('Открыть релиз на GitHub')} <ExternalLink /></button>
+                    </>}
+                    {release.Status === 'current' && tr('Обновлений нет')}
+                    {release.Status === 'unavailable' && tr('Публичный релиз пока недоступен.')}
+                    {release.Status === 'limited' && tr('GitHub ограничил запросы. Попробуйте позже.')}
+                    {release.Status === 'failed' && tr('Не удалось проверить обновления. Проверьте подключение и повторите попытку.')}
+                  </div>
+                </div>
                 <div>© 2026 Krusha24</div>
                 <button className="dashboardLink" onClick={() => window.runtime.BrowserOpenURL('https://github.com/Krusha24')}>
                   {tr('Автор на GitHub')} <ExternalLink />

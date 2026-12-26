@@ -644,6 +644,21 @@ form > small {
 }
 .aboutTunePort h2 { margin-top: 12px; }
 .aboutTunePort .dashboardLink { display: flex; margin: 6px auto; }
+.updateCheck { margin: 14px 0 18px; }
+.updateCheck > button { margin: auto; }
+.updateCheck [role=status]:not(:empty) {
+  margin-top: 10px;
+  color: var(--muted);
+  font-size: 13px;
+  line-height: 1.5;
+}
+.updateCheck strong { color: var(--ink); }
+@media (max-height: 640px) {
+  .modal:has(.aboutTunePort) { padding-block: 16px; }
+  .aboutTunePort > img { display: none; }
+  .aboutTunePort h2 { margin: 0; }
+  .aboutTunePort p, .aboutTunePort .updateCheck { margin-block: 10px; }
+}
 .modal:has(.licenseText) { width: min(760px, 92%); }
 .licenseText {
   height: min(55vh, 560px);
