@@ -77,3 +77,43 @@ func TestRegionalChartSelection(t *testing.T) {
 		t.Fatal(paths)
 	}
 }
+
+func TestMissingChartsAndNegativeCache(t *testing.T) {
+	db, err := storage.Open(":memory:")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	calls := 0
+	c := NewCatalogs(db)
+	c.http.Transport = transport(func(*http.Request) (*http.Response, error) {
+		calls++
+		return &http.Response{StatusCode: 404, Body: http.NoBody}, nil
+	})
+	for range 2 {
+		reader := charts{client: *c.http, db: db}
+		if _, err := reader.get(context.Background(), "artist/missing"); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if calls != 1 {
+		t.Fatal(calls)
+	}
+	input := []Result{{Source: Source{Title: "Signal", Artist: "Band"}}}
+	if _, err := c.FillFromCharts(context.Background(), input, nil); err == nil || input[0].ChartsChecked {
+		t.Fatal(err, input)
+	}
+}
+
+func TestProviderRequiresOwnArray(t *testing.T) {
+	for _, host := range []string{"api.deezer.com", "itunes.apple.com"} {
+		for _, body := range []string{`{"data":null,"results":null}`, `{"data":[]}`, `{"results":[]}`} {
+			var dst map[string]any
+			err := decodeProvider(host, []byte(body), &dst)
+			valid := host == "api.deezer.com" && body == `{"data":[]}` || host == "itunes.apple.com" && body == `{"results":[]}`
+			if (err == nil) != valid {
+				t.Fatal(host, body, err)
+			}
+		}
+	}
+}

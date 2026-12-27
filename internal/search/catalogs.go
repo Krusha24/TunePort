@@ -53,8 +53,8 @@ func (c *Catalogs) get(ctx context.Context, host, query string, interval time.Du
 	if err != nil {
 		return err
 	}
-	if b != nil {
-		return json.Unmarshal(b, dst)
+	if b != nil && decodeProvider(host, b, dst) == nil {
+		return nil
 	}
 	if c.paused[host] {
 		return fmt.Errorf("запросы приостановлены до следующего запуска")
@@ -86,23 +86,31 @@ func (c *Catalogs) get(ctx context.Context, host, query string, interval time.Du
 	if err != nil {
 		return err
 	}
-	if err = json.Unmarshal(b, dst); err != nil {
+	if err = decodeProvider(host, b, dst); err != nil {
 		return err
 	}
+	return c.db.Set(address, b, time.Now().Add(24*time.Hour))
+}
+
+func decodeProvider(host string, b []byte, dst any) error {
 	var envelope struct {
 		Error         *struct{ Message string }
 		Data, Results json.RawMessage
 	}
-	if err = json.Unmarshal(b, &envelope); err != nil {
+	if err := json.Unmarshal(b, &envelope); err != nil {
 		return err
 	}
 	if envelope.Error != nil {
 		return fmt.Errorf("ошибка каталога: %s", envelope.Error.Message)
 	}
-	if envelope.Data == nil && envelope.Results == nil {
+	items := envelope.Data
+	if host == "itunes.apple.com" {
+		items = envelope.Results
+	}
+	if len(items) == 0 || items[0] != '[' {
 		return fmt.Errorf("нет списка записей")
 	}
-	return c.db.Set(address, b, time.Now().Add(24*time.Hour))
+	return json.Unmarshal(b, dst)
 }
 
 func (c *Catalogs) Lookup(ctx context.Context, s matcher.Recording) ([]Hint, []string) {

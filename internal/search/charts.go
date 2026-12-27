@@ -164,6 +164,7 @@ func (catalogs *Catalogs) ChartSearch(ctx context.Context, src []Source, progres
 	}
 	artists := map[string]string{}
 	pages := chartPages(src)
+	hasIndex := false
 	for i, path := range pages {
 		if err := ctx.Err(); err != nil {
 			return nil, err
@@ -176,11 +177,21 @@ func (catalogs *Catalogs) ChartSearch(ctx context.Context, src []Source, progres
 			return nil, err
 		}
 		for _, m := range artistLink.FindAllStringSubmatch(page, -1) {
+			hasIndex = true
 			name := html.UnescapeString(m[2])
 			if wanted[chartName(name)] {
 				artists[m[1]] = name
 			}
 		}
+	}
+	if !hasIndex {
+		// A site-wide failure should be retryable, unlike an absent artist page.
+		for _, path := range pages {
+			if err := c.db.Set("https://kworb.net/spotify/"+path+".html", []byte{}, time.Now()); err != nil {
+				return nil, err
+			}
+		}
+		return nil, fmt.Errorf("нет доступных индексов Kworb")
 	}
 	var ids []string
 	for id := range artists {

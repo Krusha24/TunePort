@@ -131,6 +131,10 @@ func (c *Cache) Get(key string) ([]byte, error) {
 	if err == sql.ErrNoRows {
 		return nil, nil
 	}
+	// SQLite can scan a zero-length BLOB as nil. Only a missing row is a miss.
+	if err == nil && data == nil {
+		return []byte{}, nil
+	}
 	return data, err
 }
 
