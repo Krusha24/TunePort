@@ -85,22 +85,23 @@ func (c *Client) Playlist(ctx context.Context, raw string) ([]Track, error) {
 	if result.Count != nil && *result.Count != len(result.Tracks) {
 		return nil, fmt.Errorf("неполный ответ Яндекса: %d из %d записей", len(result.Tracks), *result.Count)
 	}
+	if len(result.Tracks) > 100000 {
+		return nil, errors.New("В коллекции больше 100 000 позиций")
+	}
 	refs := make([]Like, len(result.Tracks))
-	known := make(map[string]catalogTrack)
+	embedded := make([]catalogTrack, len(refs))
 	for i, item := range result.Tracks {
 		id := item.ID.String()
 		if id == "" {
 			id = item.Track.ID.String()
 		}
-		if id == "" {
-			return nil, fmt.Errorf("нет ID у записи №%d", i+1)
+		if id == "" || len(id) > 20 || strings.Trim(id, "0123456789") != "" || item.Track.ID != "" && item.Track.ID.String() != id {
+			return nil, fmt.Errorf("неверный ID в позиции %d", i+1)
 		}
 		refs[i] = Like{ID: id, Timestamp: item.Timestamp}
-		if item.Track.Title != "" && len(item.Track.Artists) > 0 {
-			known[id] = item.Track
-		}
+		embedded[i] = item.Track
 	}
-	return c.resolve(ctx, refs, known)
+	return c.resolve(ctx, refs, embedded)
 }
 
 func (c *Client) ImportLikes(ctx context.Context) ([]Track, error) {
@@ -108,7 +109,7 @@ func (c *Client) ImportLikes(ctx context.Context) ([]Track, error) {
 	if err != nil {
 		return nil, err
 	}
-	return c.resolve(ctx, refs, make(map[string]catalogTrack))
+	return c.resolve(ctx, refs, nil)
 }
 
 // Lookup asks the current catalog about specific track IDs, independently of
@@ -121,16 +122,20 @@ func (c *Client) Lookup(ctx context.Context, ids []string) ([]Track, error) {
 		}
 		refs[i].ID = id
 	}
-	return c.resolve(ctx, refs, make(map[string]catalogTrack))
+	return c.resolve(ctx, refs, nil)
 }
 
-func (c *Client) resolve(ctx context.Context, refs []Like, known map[string]catalogTrack) ([]Track, error) {
-	return c.resolveProgress(ctx, refs, known, nil)
+func (c *Client) resolve(ctx context.Context, refs []Like, embedded []catalogTrack) ([]Track, error) {
+	return c.resolveProgress(ctx, refs, embedded, nil)
 }
 
-func (c *Client) resolveProgress(ctx context.Context, refs []Like, known map[string]catalogTrack, progress func(int, int)) ([]Track, error) {
+func (c *Client) resolveProgress(ctx context.Context, refs []Like, embedded []catalogTrack, progress func(int, int)) ([]Track, error) {
+	known := make(map[string]catalogTrack)
 	var ids []string
-	for _, ref := range refs {
+	for i, ref := range refs {
+		if embedded != nil && embedded[i].Title != "" && len(embedded[i].Artists) > 0 {
+			continue
+		}
 		if _, ok := known[ref.ID]; !ok {
 			ids = append(ids, ref.ID)
 			known[ref.ID] = catalogTrack{}
@@ -152,6 +157,35 @@ func (c *Client) resolveProgress(ctx context.Context, refs []Like, known map[str
 	rows := make([]Track, len(refs))
 	for i, ref := range refs {
 		t := known[ref.ID]
+		// The catalog lookup is shared by ID, but playlist metadata belongs
+		// to the individual occurrence, including partial unavailable tracks.
+		if embedded != nil {
+			p := embedded[i]
+			if p.Title != "" {
+				t.Title = p.Title
+			}
+			if p.Version != "" {
+				t.Version = p.Version
+			}
+			if p.CoverURI != "" {
+				t.CoverURI = p.CoverURI
+			}
+			if p.DurationMS > 0 {
+				t.DurationMS = p.DurationMS
+			}
+			if p.Available != nil {
+				t.Available = p.Available
+			}
+			if p.Error != "" {
+				t.Error = p.Error
+			}
+			if len(p.Artists) > 0 {
+				t.Artists = p.Artists
+			}
+			if len(p.Albums) > 0 {
+				t.Albums = p.Albums
+			}
+		}
 		var artists []string
 		for _, a := range t.Artists {
 			if a.Name != "" {

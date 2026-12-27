@@ -121,8 +121,9 @@ func (c *Client) request(ctx context.Context, path string, form url.Values, resu
 	var envelope struct {
 		Result json.RawMessage `json:"result"`
 	}
-	if err := json.NewDecoder(io.LimitReader(resp.Body, 32<<20)).Decode(&envelope); err != nil {
-		return fmt.Errorf("формат ответа: %w", err)
+	data, err := io.ReadAll(io.LimitReader(resp.Body, (32<<20)+1))
+	if err != nil || len(data) > 32<<20 || json.Unmarshal(data, &envelope) != nil || len(envelope.Result) == 0 || string(envelope.Result) == "null" {
+		return errors.New("Яндекс вернул неполные данные. Повторите попытку позже.")
 	}
 	return json.Unmarshal(envelope.Result, result)
 }

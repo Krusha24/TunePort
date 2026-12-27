@@ -46,6 +46,32 @@ func TestPlaylist(t *testing.T) {
 	}
 }
 
+func TestPlaylistOccurrenceMetadata(t *testing.T) {
+	client := NewClient("")
+	body := `{"result":{"tracks":[
+	{"id":1,"track":{"id":1,"title":"First","artists":[{"name":"A"}]}},
+	{"id":1,"track":{"id":1,"title":"Second","artists":[{"name":"B"}],"available":false}},
+	{"id":2,"track":{"id":2,"title":"Lost","available":false,"error":"no-rights"}}]}}`
+	client.http.Transport = transport(func(r *http.Request) (*http.Response, error) {
+		b := body
+		if r.URL.Path == "/tracks" {
+			b = `{"result":[]}`
+		}
+		return &http.Response{StatusCode: 200, Body: io.NopCloser(strings.NewReader(b))}, nil
+	})
+	const link = "https://music.yandex.ru/playlists/test-uuid"
+	rows, err := client.Playlist(context.Background(), link)
+	if err != nil || len(rows) != 3 || rows[0].Title != "First" || rows[1].Title != "Second" || rows[2].Title != "Lost" || rows[2].Available == nil || *rows[2].Available || rows[2].CatalogError != "no-rights" {
+		t.Fatal(rows, err)
+	}
+	for _, invalid := range []string{body + " garbage", `{"result":{"tracks":[{"id":2,"track":{"id":3}}]}}`} {
+		body = invalid
+		if _, err := client.Playlist(context.Background(), link); err == nil {
+			t.Fatal("invalid playlist accepted")
+		}
+	}
+}
+
 func TestCatalogRights(t *testing.T) {
 	client := NewClient("")
 	client.http.Transport = transport(func(r *http.Request) (*http.Response, error) {
@@ -97,7 +123,7 @@ func TestLargeCollection(t *testing.T) {
 		}
 		return &http.Response{StatusCode: 200, Body: io.NopCloser(strings.NewReader(`{"result":[` + strings.Join(entries, ",") + `]}`))}, nil
 	})
-	rows, err := client.resolve(context.Background(), refs, map[string]catalogTrack{})
+	rows, err := client.resolve(context.Background(), refs, nil)
 	if err != nil || calls != 28 || len(rows) != 2755 {
 		t.Fatalf("%d calls, %d rows, %v", calls, len(rows), err)
 	}

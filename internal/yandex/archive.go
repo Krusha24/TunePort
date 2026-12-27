@@ -122,6 +122,9 @@ func archiveLikes(b []byte, keepRepeats bool) ([]archiveLike, error) {
 		if dec.Decode(&item) != nil {
 			return nil, errArchive
 		}
+		if strings.TrimSpace(item.Type) == "" {
+			return nil, fmt.Errorf("Нет типа отметки в записи %d", i+1)
+		}
 		if item.Type != "own-track" && item.Type != "track" {
 			continue
 		}
@@ -172,7 +175,7 @@ func (c *Client) ImportArchive(ctx context.Context, path, password string, keepR
 	for i, l := range likes {
 		refs[i] = Like{ID: l.ID, Timestamp: l.Timestamp.UTC().Format(time.RFC3339Nano)}
 	}
-	rows, err := c.resolveProgress(ctx, refs, make(map[string]catalogTrack), progress)
+	rows, err := c.resolveProgress(ctx, refs, nil, progress)
 	if err != nil {
 		return nil, err
 	}

@@ -3,6 +3,7 @@ package portable
 
 import (
 	"bufio"
+	"bytes"
 	_ "embed"
 	"encoding/json"
 	"errors"
@@ -31,8 +32,46 @@ func Usable(t spotify.Track) bool {
 		(t.Playable == nil || *t.Playable) && (t.Restrictions == nil || t.Restrictions.Reason == "")
 }
 
+const (
+	MaxLine       = 4 << 20
+	maxDraftBytes = 128 << 20
+	maxDraftRows  = 100000
+)
+
+var errDraftSize = errors.New("Слишком большой черновик. Допустимо до 128 МиБ и 100 000 позиций")
+var errDraftLine = errors.New("Размер одной записи превышает 4 МиБ")
+
 func ReadResults(r io.Reader) ([]search.Result, error) {
-	return readResults(r, 128<<20, 100000)
+	return readResults(r, maxDraftBytes, maxDraftRows)
+}
+
+func EncodeDraft(rows []search.Result) ([]byte, error) {
+	if len(rows) == 0 {
+		return nil, errors.New("В файле нет результатов")
+	}
+	if len(rows) > maxDraftRows {
+		return nil, errDraftSize
+	}
+	var b bytes.Buffer
+	enc := json.NewEncoder(&b)
+	enc.SetEscapeHTML(false)
+	for _, row := range rows {
+		if row.Status == "" || row.Source.Title == "" && row.Source.ID == "" {
+			return nil, errors.New("Проверьте список треков")
+		}
+		CleanDraft(&row)
+		start := b.Len()
+		if err := enc.Encode(row); err != nil {
+			return nil, err
+		}
+		if b.Len()-start-1 > MaxLine {
+			return nil, errDraftLine
+		}
+		if b.Len() > maxDraftBytes {
+			return nil, errDraftSize
+		}
+	}
+	return b.Bytes(), nil
 }
 
 // Keep track references, not tracking parameters, external URLs or diagnostics.
@@ -51,10 +90,13 @@ func readResults(r io.Reader, maxBytes int64, maxRows int) ([]search.Result, err
 	var rows []search.Result
 	limited := &io.LimitedReader{R: r, N: maxBytes + 1}
 	scan := bufio.NewScanner(limited)
-	scan.Buffer(nil, 4<<20)
+	scan.Buffer(nil, MaxLine+2) // allow LF or CRLF after an exact-limit record
 	for scan.Scan() {
+		if len(scan.Bytes()) > MaxLine {
+			return nil, errDraftLine
+		}
 		if limited.N == 0 || len(rows) >= maxRows {
-			return nil, errors.New("Слишком большой черновик. Допустимо до 128 МиБ и 100 000 позиций")
+			return nil, errDraftSize
 		}
 		var row search.Result
 		if err := json.Unmarshal(scan.Bytes(), &row); err != nil || row.Status == "" || row.Source.Title == "" && row.Source.ID == "" {

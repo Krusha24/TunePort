@@ -2,6 +2,7 @@ package main
 
 import (
 	"bufio"
+	"bytes"
 	"context"
 	"crypto/rand"
 	"encoding/json"
@@ -16,6 +17,7 @@ import (
 	"time"
 
 	"github.com/wailsapp/wails/v2/pkg/runtime"
+	"tuneport/internal/portable"
 	"tuneport/internal/search"
 	"tuneport/internal/spotify"
 	"tuneport/internal/storage"
@@ -349,7 +351,7 @@ func restore(path string, src []search.Source, rows []search.Result) error {
 	}
 	defer f.Close()
 	scan := bufio.NewScanner(f)
-	scan.Buffer(nil, 4<<20)
+	scan.Buffer(nil, portable.MaxLine+2)
 	for scan.Scan() {
 		var item savedRow
 		if json.Unmarshal(scan.Bytes(), &item) != nil || item.Index < 0 || item.Index >= len(src) || item.Result.Source != src[item.Index] {
@@ -434,7 +436,9 @@ func (a *App) Search(src []search.Source, s Settings, resume string) (SearchStat
 		return state, err
 	}
 	defer f.Close()
-	enc := json.NewEncoder(f)
+	var line bytes.Buffer
+	enc := json.NewEncoder(&line)
+	enc.SetEscapeHTML(false)
 	var progress searchProgress
 	for _, r := range rows {
 		progress.count(r)
@@ -460,7 +464,9 @@ func (a *App) Search(src []search.Source, s Settings, resume string) (SearchStat
 		delayed = nil
 	}
 	defer flush()
+	var previous search.Result
 	e.OnTrack = func(i int, refining bool) {
+		previous = rows[i]
 		flush()
 		delay := 100*time.Millisecond - time.Since(last)
 		sameStage := refining == progress.Refining
@@ -496,8 +502,20 @@ func (a *App) Search(src []search.Source, s Settings, resume string) (SearchStat
 			notify(l)
 		}
 	}
-	err = e.Batch(ctx, src, rows, func(i int, r search.Result) error {
+	err = e.Batch(ctx, src, rows, func(i int, r search.Result) (saveErr error) {
+		defer func() {
+			if saveErr != nil {
+				rows[i] = previous
+			}
+		}()
+		line.Reset()
 		if err := enc.Encode(savedRow{i, r}); err != nil {
+			return err
+		}
+		if line.Len()-1 > portable.MaxLine {
+			return errors.New("Размер одной записи превышает 4 МиБ")
+		}
+		if _, err := f.Write(line.Bytes()); err != nil {
 			return err
 		}
 		progress.count(r)
@@ -570,6 +588,10 @@ func (a *App) Export(src []search.Source) (string, error) {
 		cleanTrack(&t)
 		selected = append(selected, t)
 	}
+	data, err := encodeCollection(selected)
+	if err != nil {
+		return "", err
+	}
 	path, err := runtime.SaveFileDialog(a.ctx, runtime.SaveDialogOptions{Title: a.text("Экспорт коллекции", "Export collection"), DefaultFilename: "TunePort.json"})
 	if path == "" || err != nil {
 		return "", err
@@ -577,7 +599,7 @@ func (a *App) Export(src []search.Source) (string, error) {
 	if !strings.EqualFold(filepath.Ext(path), ".json") {
 		return "", errors.New("Ожидается расширение .json")
 	}
-	return path, writeFile(path, selected)
+	return path, writeBytes(path, data)
 }
 
 func (a *App) OpenTrack(id string) {

@@ -1,7 +1,6 @@
 package main
 
 import (
-	"bytes"
 	"encoding/json"
 	"errors"
 	"net/url"
@@ -222,6 +221,9 @@ func (a *App) unselectedJSON(draft []search.Result, withOptions bool) ([]byte, e
 			continue
 		}
 		s := row.Source
+		if !validMetadata(s.ID, s.Title, s.Artist) {
+			return nil, errors.New("Проверьте список треков")
+		}
 		track := LibraryTrack{Source: s}
 		if s.Order > 0 && s.Order <= len(a.imported) {
 			var original LibraryTrack
@@ -237,7 +239,7 @@ func (a *App) unselectedJSON(draft []search.Result, withOptions bool) ([]byte, e
 	if len(tracks) == 0 {
 		return nil, errors.New("В этой группе нет треков для экспорта")
 	}
-	return json.Marshal(tracks)
+	return encodeCollection(tracks)
 }
 
 func (a *App) Output(kind string, choices []string, duplicates bool, marks []string) (string, error) {
@@ -274,19 +276,17 @@ func (a *App) Output(kind string, choices []string, duplicates bool, marks []str
 		text = string(b)
 	case "draft":
 		name, ext = "TunePort-Review", ".jsonl"
-		var b bytes.Buffer
-		enc := json.NewEncoder(&b)
 		for i, row := range draft {
 			// A portable draft must not turn every untouched row into a skip.
 			if row.Status == "skipped" && i < len(marks) && marks[i] == "" {
-				row.Status = "review"
-			}
-			portable.CleanDraft(&row)
-			if err := enc.Encode(row); err != nil {
-				return "", err
+				draft[i].Status = "review"
 			}
 		}
-		text = b.String()
+		b, err := portable.EncodeDraft(draft)
+		if err != nil {
+			return "", err
+		}
+		text = string(b)
 	case "txt":
 	default:
 		return "", errors.New("Неизвестный формат")

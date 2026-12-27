@@ -27,6 +27,28 @@ func TestCollectionFilePrivacy(t *testing.T) {
 	}
 }
 
+func TestUnavailableSelectionRoundTrip(t *testing.T) {
+	const entry = `{"id":"42","title":"Lost","available":false}`
+	for _, bad := range []string{"null", `{}`, `{"wrong":1}`} {
+		if _, err := readCollectionFile(strings.NewReader("[" + entry + "," + bad + "]")); err == nil || !strings.Contains(err.Error(), "2") {
+			t.Fatal(bad, err)
+		}
+	}
+	a := App{imported: []json.RawMessage{json.RawMessage(entry)}}
+	b, err := a.unselectedJSON([]search.Result{{Source: search.Source{ID: "42", Title: "Lost", Order: 1}, Status: "skipped"}}, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	data, err := readCollectionFile(bytes.NewReader(b))
+	if err != nil {
+		t.Fatal(err)
+	}
+	rows, _, err := parseCollection(data)
+	if err != nil || len(rows) != 1 || rows[0].ID != "42" || rows[0].Available == nil || *rows[0].Available {
+		t.Fatal(rows, err)
+	}
+}
+
 func TestCollectionSurvivesRestart(t *testing.T) {
 	dir := t.TempDir()
 	a := App{dir: dir}

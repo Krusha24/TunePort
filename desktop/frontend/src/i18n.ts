@@ -29,6 +29,8 @@ export function tr(key: keyof typeof english, ...params: unknown[]): string {
 
 // Only translate application messages, never catalog or account fields.
 const backend: Record<string, string> = {
+  'Яндекс вернул неполные данные. Повторите попытку позже.': 'Yandex returned incomplete data. Try again later.',
+  'Размер одной записи превышает 4 МиБ': 'One entry exceeds 4 MiB.',
   'Лимит запуска исчерпан. Продолжите поиск после снятия ограничения Spotify.': 'Request budget exhausted. Resume once Spotify allows requests again.',
   'Spotify вернул неполные данные. Повторите поиск позже.': 'Spotify returned incomplete data. Try searching again later.',
   'Различаются номера в названии или имени исполнителя': 'Different numbers in the title or artist name.',
@@ -150,6 +152,8 @@ export function message(text?: string): string {
     .replace(/^Некорректная дата добавления в записи /, 'Invalid date in entry ')
     .replace(/^нет ID у записи №/, 'Missing ID in entry ')
     .replace(/^неверный ID в позиции /, 'Invalid ID at position ')
+    .replace(/^Некорректный трек в позиции /, 'Invalid track at position ')
+    .replace(/^Нет типа отметки в записи /, 'Missing like type in entry ')
     .replace(/^формат ответа: /, 'Invalid response: ')
     .replace(/^Яндекс Музыка: HTTP /, 'Yandex Music: HTTP ')
     .replace(/^библиотека Spotify: HTTP /, 'Spotify library: HTTP ')

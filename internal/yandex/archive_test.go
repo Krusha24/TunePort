@@ -13,6 +13,14 @@ import (
 	"github.com/yeka/zip"
 )
 
+func TestArchiveRejectsMissingLikeType(t *testing.T) {
+	for _, item := range []string{"null", "{}"} {
+		if _, err := archiveLikes([]byte(`[{"type":"track","id":1,"timestamp":"2020-01-01T00:00:00Z"},`+item+`]`), false); err == nil {
+			t.Fatal(item)
+		}
+	}
+}
+
 func TestAmbiguousLikesRejected(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "duplicate.zip")
 	f, err := os.Create(path)

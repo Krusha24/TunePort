@@ -6,6 +6,7 @@ import (
 	"crypto/rand"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"os"
 	"path/filepath"
@@ -15,6 +16,38 @@ import (
 )
 
 const maxCollectionBytes = 32 << 20
+const maxCollectionRows = 100000
+
+func validMetadata(id, title, artist string) bool {
+	return strings.TrimSpace(title) != "" && strings.TrimSpace(artist) != "" ||
+		id != "" && len(id) <= 20 && strings.Trim(id, "0123456789") == ""
+}
+
+func encodeCollection[T LibraryTrack | yandex.Track](tracks []T) ([]byte, error) {
+	if len(tracks) == 0 {
+		return nil, errors.New("Проверьте список треков")
+	}
+	if len(tracks) > maxCollectionRows {
+		return nil, errors.New("В коллекции больше 100 000 позиций")
+	}
+	var b bytes.Buffer
+	b.WriteByte('[')
+	enc := json.NewEncoder(&b)
+	enc.SetEscapeHTML(false)
+	for i, track := range tracks {
+		if i > 0 {
+			b.WriteByte(',')
+		}
+		if err := enc.Encode(track); err != nil {
+			return nil, err
+		}
+		if b.Len()+1 > maxCollectionBytes {
+			return nil, errors.New("Размер коллекции превышает 32 МиБ")
+		}
+	}
+	b.WriteByte(']')
+	return b.Bytes(), nil
+}
 
 // Keep only the public track schema, including when re-exporting older imports.
 func cleanTrack(t *yandex.Track) {
@@ -49,12 +82,12 @@ func decodeCollection(ctx context.Context, r io.Reader) ([]byte, error) {
 		if err := ctx.Err(); err != nil {
 			return nil, err
 		}
-		if len(tracks) >= 100000 {
+		if len(tracks) >= maxCollectionRows {
 			return nil, errors.New("В коллекции больше 100 000 позиций")
 		}
 		var t yandex.Track
-		if dec.Decode(&t) != nil {
-			return nil, invalid
+		if dec.Decode(&t) != nil || !validMetadata(t.ID, t.Title, t.Artist) {
+			return nil, fmt.Errorf("Некорректный трек в позиции %d", len(tracks)+1)
 		}
 		cleanTrack(&t)
 		tracks = append(tracks, t)
@@ -94,15 +127,11 @@ func parseCollection(b []byte) ([]LibraryTrack, []json.RawMessage, error) {
 	if json.Unmarshal(b, &tracks) != nil || len(tracks) == 0 {
 		return nil, nil, errors.New("Нужен JSON со списком треков TunePort")
 	}
-	valid := false
 	for i := range tracks {
 		tracks[i].Order = i + 1
-		if tracks[i].Title != "" && tracks[i].Artist != "" {
-			valid = true
+		if !validMetadata(tracks[i].ID, tracks[i].Title, tracks[i].Artist) {
+			return nil, nil, fmt.Errorf("Некорректный трек в позиции %d", i+1)
 		}
-	}
-	if !valid {
-		return nil, nil, errors.New("Не найдены названия треков и исполнители")
 	}
 	var original []json.RawMessage
 	if err := json.Unmarshal(b, &original); err != nil {

@@ -24,6 +24,31 @@ func TestDraftLimitsAndPrivacy(t *testing.T) {
 	}
 }
 
+func TestDraftLineBoundary(t *testing.T) {
+	row := search.Result{Status: "review", Source: search.Source{ID: "1", Title: "a"}}
+	first, err := EncodeDraft([]search.Result{row})
+	if err != nil {
+		t.Fatal(err)
+	}
+	row.Source.Title += strings.Repeat("&", MaxLine+1-len(first))
+	data, err := EncodeDraft([]search.Result{row})
+	if err != nil || len(data) != MaxLine+1 {
+		t.Fatal(len(data), err)
+	}
+	for _, end := range []string{"", "\n", "\r\n"} {
+		if _, err := ReadResults(strings.NewReader(string(data[:MaxLine]) + end)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	row.Source.Title += "a"
+	if _, err := EncodeDraft([]search.Result{row}); err == nil {
+		t.Fatal("oversized export")
+	}
+	if _, err := ReadResults(strings.NewReader(string(data[:MaxLine]) + " \n")); err == nil {
+		t.Fatal("oversized import")
+	}
+}
+
 func TestOnlyChosenOrConfidentLinks(t *testing.T) {
 	id := strings.Repeat("a", 22)
 	other := strings.Repeat("b", 22)

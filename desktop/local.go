@@ -18,6 +18,7 @@ import (
 	"time"
 
 	"github.com/wailsapp/wails/v2/pkg/runtime"
+	"tuneport/internal/portable"
 	"tuneport/internal/search"
 	"tuneport/internal/spotify"
 )
@@ -171,7 +172,7 @@ func (a *App) checkpointSummary(id string) (int, int, string, error) {
 	}
 	defer f.Close()
 	scan := bufio.NewScanner(f)
-	scan.Buffer(nil, 4<<20)
+	scan.Buffer(nil, portable.MaxLine+2)
 	complete := map[int]bool{}
 	first, title := -1, ""
 	for scan.Scan() {
@@ -207,7 +208,7 @@ func (a *App) legacyRows(id string) ([]search.Result, error) {
 	}
 	defer f.Close()
 	scan := bufio.NewScanner(f)
-	scan.Buffer(nil, 4<<20)
+	scan.Buffer(nil, portable.MaxLine+2)
 	byIndex := map[int]search.Result{}
 	for scan.Scan() {
 		var item savedRow
