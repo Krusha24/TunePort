@@ -30,9 +30,9 @@ func Editions(ctx context.Context, c Catalog, blocked spotify.Track) ([]Edition,
 		}
 	}
 	if local, ok := c.(interface {
-		CachedEditions(string) ([]spotify.Track, error)
+		CachedEditions(context.Context, string) ([]spotify.Track, error)
 	}); ok {
-		items, err := local.CachedEditions(code)
+		items, err := local.CachedEditions(ctx, code)
 		if err != nil {
 			return nil, err
 		}

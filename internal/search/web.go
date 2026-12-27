@@ -45,7 +45,7 @@ func (s *WebClient) Find(ctx context.Context, q string) ([]string, error) {
 	if s.rss {
 		address = s.endpoint + "?format=rss&q=" + url.QueryEscape(q)
 	}
-	data, err := s.cache.Get(address)
+	data, err := s.cache.GetContext(ctx, address)
 	if err != nil {
 		return nil, err
 	}
@@ -83,7 +83,7 @@ func (s *WebClient) Find(ctx context.Context, q string) ([]string, error) {
 	if err != nil {
 		return nil, err
 	}
-	return ids, s.cache.Set(address, data, time.Now().Add(24*time.Hour))
+	return ids, s.cache.SetContext(ctx, address, data, time.Now().Add(24*time.Hour))
 }
 
 func decodeLinks(r io.Reader, rss bool) ([]string, error) {

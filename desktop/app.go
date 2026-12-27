@@ -412,7 +412,7 @@ func (a *App) Search(src []search.Source, s Settings, resume string) (SearchStat
 	if s.Catalogs {
 		e.Catalogs = search.NewCatalogs(a.db)
 	}
-	data, err := a.db.Decisions(a.account)
+	data, err := a.db.DecisionsContext(ctx, a.account)
 	if err != nil {
 		return state, err
 	}

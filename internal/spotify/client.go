@@ -83,8 +83,8 @@ type Client struct {
 
 func (c *Client) CacheScope() string { return c.account }
 
-func (c *Client) VisitSearches(visit func([]Track)) error {
-	return c.cache.VisitSearches(c.account, func(b []byte) error {
+func (c *Client) VisitSearches(ctx context.Context, visit func([]Track)) error {
+	return c.cache.VisitSearches(ctx, c.account, func(b []byte) error {
 		var result searchResponse
 		if err := decodeCatalog(b, &result); err != nil {
 			return nil // Ignore invalid legacy entries; get will fetch them again.
@@ -94,8 +94,8 @@ func (c *Client) VisitSearches(visit func([]Track)) error {
 	})
 }
 
-func (c *Client) CachedEditions(code string) ([]Track, error) {
-	data, err := c.cache.TracksByISRC(c.account, code)
+func (c *Client) CachedEditions(ctx context.Context, code string) ([]Track, error) {
+	data, err := c.cache.TracksByISRC(ctx, c.account, code)
 	if err != nil {
 		return nil, err
 	}
@@ -188,13 +188,13 @@ func (c *Client) limit(endpoint string, res *http.Response, b []byte) (*Limit, e
 	return l, nil
 }
 
-func (c *Client) deadline(endpoint string) (*Limit, error) {
+func (c *Client) deadline(ctx context.Context, endpoint string) (*Limit, error) {
 	if c.cache == nil {
 		return nil, nil
 	}
 	var latest *Limit
 	for _, prefix := range []string{"quota:", "rate:"} {
-		b, err := c.cache.Get(prefix + c.app + ":" + endpoint)
+		b, err := c.cache.GetContext(ctx, prefix+c.app+":"+endpoint)
 		if err != nil {
 			return nil, err
 		}
@@ -267,7 +267,7 @@ func decodeCatalog(b []byte, dst any) error {
 func (c *Client) get(ctx context.Context, path string, dst any) error {
 	key := "spotify:" + c.account + ":" + path
 	if path != "/me" {
-		b, err := c.cache.Get(key)
+		b, err := c.cache.GetContext(ctx, key)
 		if err != nil {
 			return err
 		}
@@ -287,7 +287,7 @@ func (c *Client) get(ctx context.Context, path string, dst any) error {
 		}
 	}
 	endpoint := strings.Split(strings.SplitN(path, "?", 2)[0], "/")[1]
-	if l, err := c.deadline(endpoint); err != nil {
+	if l, err := c.deadline(ctx, endpoint); err != nil {
 		return err
 	} else if l != nil {
 		if err := c.waitLimit(ctx, l, 0); err != nil {
@@ -350,7 +350,7 @@ func (c *Client) get(ctx context.Context, path string, dst any) error {
 		if path == "/me" {
 			return nil
 		}
-		return c.cache.Set(key, b, time.Now().Add(24*time.Hour))
+		return c.cache.SetContext(ctx, key, b, time.Now().Add(24*time.Hour))
 	}
 }
 

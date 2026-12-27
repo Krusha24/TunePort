@@ -2,6 +2,7 @@
 package storage
 
 import (
+	"context"
 	"database/sql"
 	"sync"
 	"time"
@@ -42,8 +43,12 @@ func Open(path string) (*Cache, error) {
 
 // Only explicit decisions, never catalog responses, survive the cache TTL.
 func (c *Cache) Decisions(scope string) ([]byte, error) {
+	return c.DecisionsContext(context.Background(), scope)
+}
+
+func (c *Cache) DecisionsContext(ctx context.Context, scope string) ([]byte, error) {
 	var b []byte
-	err := c.db.QueryRow("SELECT data FROM decisions WHERE scope=?", scope).Scan(&b)
+	err := c.db.QueryRowContext(ctx, "SELECT data FROM decisions WHERE scope=?", scope).Scan(&b)
 	if err == sql.ErrNoRows {
 		return nil, nil
 	}
@@ -115,8 +120,8 @@ func (c *Cache) ClearDecisions(scope string) error {
 	return err
 }
 
-func (c *Cache) VisitSearches(scope string, visit func([]byte) error) error {
-	rows, err := c.db.Query(`SELECT value FROM cache WHERE key GLOB ? AND expires>unixepoch() ORDER BY expires DESC,key`, "spotify:"+scope+":/search?*")
+func (c *Cache) VisitSearches(ctx context.Context, scope string, visit func([]byte) error) error {
+	rows, err := c.db.QueryContext(ctx, `SELECT value FROM cache WHERE key GLOB ? AND expires>unixepoch() ORDER BY expires DESC,key`, "spotify:"+scope+":/search?*")
 	if err != nil {
 		return err
 	}
@@ -134,8 +139,8 @@ func (c *Cache) VisitSearches(scope string, visit func([]byte) error) error {
 }
 
 // Track responses are scoped to one Spotify account and its current cache TTL.
-func (c *Cache) TracksByISRC(scope, code string) ([][]byte, error) {
-	rows, err := c.db.Query(trackLookup, "spotify:"+scope+":/tracks/*", code)
+func (c *Cache) TracksByISRC(ctx context.Context, scope, code string) ([][]byte, error) {
+	rows, err := c.db.QueryContext(ctx, trackLookup, "spotify:"+scope+":/tracks/*", code)
 	if err != nil {
 		return nil, err
 	}
@@ -155,8 +160,12 @@ const trackLookup = `SELECT value FROM cache WHERE ` + trackKeys + ` AND key GLO
 		AND ` + trackCode + `=? ORDER BY key`
 
 func (c *Cache) Get(key string) ([]byte, error) {
+	return c.GetContext(context.Background(), key)
+}
+
+func (c *Cache) GetContext(ctx context.Context, key string) ([]byte, error) {
 	var data []byte
-	err := c.db.QueryRow("SELECT value FROM cache WHERE key=? AND expires>unixepoch()", key).Scan(&data)
+	err := c.db.QueryRowContext(ctx, "SELECT value FROM cache WHERE key=? AND expires>unixepoch()", key).Scan(&data)
 	if err == sql.ErrNoRows {
 		return nil, nil
 	}
@@ -168,6 +177,10 @@ func (c *Cache) Get(key string) ([]byte, error) {
 }
 
 func (c *Cache) Set(key string, data []byte, expires time.Time) error {
-	_, err := c.db.Exec("INSERT OR REPLACE INTO cache(key,value,expires) VALUES (?,?,?)", key, data, expires.Unix())
+	return c.SetContext(context.Background(), key, data, expires)
+}
+
+func (c *Cache) SetContext(ctx context.Context, key string, data []byte, expires time.Time) error {
+	_, err := c.db.ExecContext(ctx, "INSERT OR REPLACE INTO cache(key,value,expires) VALUES (?,?,?)", key, data, expires.Unix())
 	return err
 }

@@ -36,7 +36,7 @@ func (c *Client) libraryRequest(ctx context.Context, method string, ids []string
 	if err != nil {
 		return nil, err
 	}
-	if l, err := c.deadline("library"); err != nil {
+	if l, err := c.deadline(ctx, "library"); err != nil {
 		return nil, err
 	} else if l != nil {
 		return nil, l

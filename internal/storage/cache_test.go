@@ -1,10 +1,40 @@
 package storage
 
 import (
+	"context"
+	"errors"
 	"strings"
 	"testing"
 	"time"
 )
+
+func TestCancelledCacheWait(t *testing.T) {
+	c, err := Open(":memory:")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer c.Close()
+	conn, err := c.db.Conn(context.Background())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer conn.Close()
+	ctx, cancel := context.WithTimeout(context.Background(), 50*time.Millisecond)
+	defer cancel()
+	done := make(chan error, 1)
+	go func() {
+		_, err := c.GetContext(ctx, "pending")
+		done <- err
+	}()
+	select {
+	case err := <-done:
+		if !errors.Is(err, context.DeadlineExceeded) {
+			t.Fatal(err)
+		}
+	case <-time.After(time.Second):
+		t.Fatal("blocked on occupied connection")
+	}
+}
 
 func TestISRCIndexScopeAndExpiry(t *testing.T) {
 	c, err := Open(":memory:")
@@ -22,7 +52,7 @@ func TestISRCIndexScopeAndExpiry(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	got, err := c.TracksByISRC("a", "ZZABC2600001")
+	got, err := c.TracksByISRC(context.Background(), "a", "ZZABC2600001")
 	if err != nil || len(got) != 1 {
 		t.Fatal(len(got), err)
 	}
@@ -34,7 +64,7 @@ func TestISRCIndexScopeAndExpiry(t *testing.T) {
 	if err = c.ClearCatalog(); err != nil {
 		t.Fatal(err)
 	}
-	if rows, err := c.TracksByISRC("a", "ZZABC2600001"); err != nil || len(rows) != 0 {
+	if rows, err := c.TracksByISRC(context.Background(), "a", "ZZABC2600001"); err != nil || len(rows) != 0 {
 		t.Fatal(rows, err)
 	}
 }

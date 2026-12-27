@@ -133,7 +133,7 @@ func TestIndexUsesOnlyCurrentAccountAndUnexpiredSearches(t *testing.T) {
 	}
 	c := Client{cache: db, account: "a"}
 	var tracks []Track
-	err = c.VisitSearches(func(items []Track) { tracks = append(tracks, items...) })
+	err = c.VisitSearches(context.Background(), func(items []Track) { tracks = append(tracks, items...) })
 	if err != nil || len(tracks) != 1 || tracks[0].ID != "a:/search?q=ok" {
 		t.Fatal(tracks, err)
 	}

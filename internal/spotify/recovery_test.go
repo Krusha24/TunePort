@@ -78,6 +78,28 @@ func TestInvalidSearchNeverCached(t *testing.T) {
 	}
 }
 
+func TestRefreshStopsWithRequest(t *testing.T) {
+	old := http.DefaultTransport
+	defer func() { http.DefaultTransport = old }()
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	http.DefaultTransport = fakeTransport(func(r *http.Request) (*http.Response, error) {
+		cancel()
+		select {
+		case <-r.Context().Done():
+			return nil, r.Context().Err()
+		case <-time.After(time.Second):
+			t.Fatal("refresh ignored request cancellation")
+			return nil, context.DeadlineExceeded
+		}
+	})
+	h := SessionClient(context.Background(), "client", &oauth2.Token{RefreshToken: "fake"}, nil)
+	req, _ := http.NewRequestWithContext(ctx, "GET", "https://api.spotify.com/v1/me", nil)
+	if _, err := h.Do(req); !errors.Is(err, context.Canceled) {
+		t.Fatal(err)
+	}
+}
+
 func TestUnauthorizedReadRefreshesOnce(t *testing.T) {
 	for _, repeat := range []bool{false, true} {
 		old := http.DefaultTransport

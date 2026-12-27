@@ -80,7 +80,7 @@ type charts struct {
 
 func (c *charts) get(ctx context.Context, path string) (string, error) {
 	url := "https://kworb.net/spotify/" + path + ".html"
-	b, err := c.db.Get(url)
+	b, err := c.db.GetContext(ctx, url)
 	if err != nil || b != nil {
 		return string(b), err
 	}
@@ -103,7 +103,7 @@ func (c *charts) get(ctx context.Context, path string) (string, error) {
 	}
 	defer res.Body.Close()
 	if res.StatusCode == 404 {
-		return "", c.db.Set(url, []byte{}, time.Now().Add(24*time.Hour))
+		return "", c.db.SetContext(ctx, url, []byte{}, time.Now().Add(24*time.Hour))
 	}
 	if res.StatusCode != 200 {
 		return "", fmt.Errorf("%s: HTTP %d", path, res.StatusCode)
@@ -115,7 +115,7 @@ func (c *charts) get(ctx context.Context, path string) (string, error) {
 	if !strings.Contains(string(b), "</table>") {
 		return "", fmt.Errorf("invalid chart %s", path)
 	}
-	return string(b), c.db.Set(url, b, time.Now().Add(24*time.Hour))
+	return string(b), c.db.SetContext(ctx, url, b, time.Now().Add(24*time.Hour))
 }
 
 // FillFromCharts keeps source order, duplicates and earlier decisions. Return
@@ -187,7 +187,7 @@ func (catalogs *Catalogs) ChartSearch(ctx context.Context, src []Source, progres
 	if !hasIndex {
 		// A site-wide failure should be retryable, unlike an absent artist page.
 		for _, path := range pages {
-			if err := c.db.Set("https://kworb.net/spotify/"+path+".html", []byte{}, time.Now()); err != nil {
+			if err := c.db.SetContext(ctx, "https://kworb.net/spotify/"+path+".html", []byte{}, time.Now()); err != nil {
 				return nil, err
 			}
 		}

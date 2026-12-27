@@ -61,6 +61,9 @@ func (s *sessionSource) access(ctx context.Context) (*oauth2.Token, error) {
 	defer stop()
 	t, err := s.cfg.TokenSource(oauthContext(ctx), s.token).Token()
 	if err != nil {
+		if ctx.Err() != nil {
+			return nil, ctx.Err()
+		}
 		var response *oauth2.RetrieveError
 		if errors.As(err, &response) && response.ErrorCode == "invalid_grant" {
 			if s.save != nil {

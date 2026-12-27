@@ -49,7 +49,7 @@ func isrc(s string) string {
 
 func (c *Catalogs) get(ctx context.Context, host, query string, interval time.Duration, dst any) error {
 	address := "https://" + host + query
-	b, err := c.db.Get(address)
+	b, err := c.db.GetContext(ctx, address)
 	if err != nil {
 		return err
 	}
@@ -89,7 +89,7 @@ func (c *Catalogs) get(ctx context.Context, host, query string, interval time.Du
 	if err = decodeProvider(host, b, dst); err != nil {
 		return err
 	}
-	return c.db.Set(address, b, time.Now().Add(24*time.Hour))
+	return c.db.SetContext(ctx, address, b, time.Now().Add(24*time.Hour))
 }
 
 func decodeProvider(host string, b []byte, dst any) error {

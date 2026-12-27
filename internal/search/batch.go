@@ -112,15 +112,18 @@ func (e *Engine) Batch(ctx context.Context, sources []Source, rows []Result, sav
 	e.index = map[string][]spotify.Track{}
 	e.indexed = map[string]bool{}
 	if cache, ok := e.catalog.(interface {
-		VisitSearches(func([]spotify.Track)) error
+		VisitSearches(context.Context, func([]spotify.Track)) error
 	}); ok {
-		if err := cache.VisitSearches(e.indexTracks); err != nil {
+		if err := cache.VisitSearches(ctx, e.indexTracks); err != nil {
 			return err
 		}
 	}
 	groups := map[string][]int{}
 	var order []int
 	for i, s := range sources {
+		if err := ctx.Err(); err != nil {
+			return err
+		}
 		key := s.albumKey()
 		if key != "" {
 			groups[key] = append(groups[key], i)
@@ -150,12 +153,18 @@ func (e *Engine) Batch(ctx context.Context, sources []Source, rows []Result, sav
 		}
 	}
 	for i, s := range sources {
+		if err := ctx.Err(); err != nil {
+			return err
+		}
 		g := groups[s.albumKey()]
 		if len(g) >= 3 && g[0] == i {
 			order = append(order, g...)
 		}
 	}
 	for i, s := range sources {
+		if err := ctx.Err(); err != nil {
+			return err
+		}
 		if len(groups[s.albumKey()]) < 3 {
 			order = append(order, i)
 		}

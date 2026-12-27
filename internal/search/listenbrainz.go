@@ -86,6 +86,9 @@ func (c *Catalogs) ListenBrainz(ctx context.Context, src []Source, progress func
 	found := map[listenQuery][]string{}
 	var pending []listenQuery
 	for i, s := range src {
+		if err := ctx.Err(); err != nil {
+			return nil, err
+		}
 		q := listenQuery{clean(s.Artist), clean(s.Album), clean(s.Title)}
 		queries[i] = q
 		if q.Artist == "" || q.Title == "" {
@@ -94,7 +97,7 @@ func (c *Catalogs) ListenBrainz(ctx context.Context, src []Source, progress func
 		if _, ok := found[q]; ok {
 			continue
 		}
-		b, err := c.db.Get(q.key())
+		b, err := c.db.GetContext(ctx, q.key())
 		if err != nil {
 			return nil, err
 		}
@@ -128,7 +131,7 @@ func (c *Catalogs) ListenBrainz(ctx context.Context, src []Source, progress func
 		}
 		for q, ids := range result {
 			b, _ := json.Marshal(ids)
-			if err := c.db.Set(q.key(), b, time.Now().Add(24*time.Hour)); err != nil {
+			if err := c.db.SetContext(ctx, q.key(), b, time.Now().Add(24*time.Hour)); err != nil {
 				return nil, err
 			}
 			found[q] = ids
@@ -137,6 +140,9 @@ func (c *Catalogs) ListenBrainz(ctx context.Context, src []Source, progress func
 	}
 	rows := make([]Result, len(src))
 	for i, q := range queries {
+		if err := ctx.Err(); err != nil {
+			return nil, err
+		}
 		r := Result{Source: src[i], Status: "none", Note: "Нет ссылок в ListenBrainz. Можно вставить ссылку вручную."}
 		seen := map[string]bool{}
 		for _, id := range found[q] {
