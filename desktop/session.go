@@ -140,7 +140,7 @@ func (a *App) signIn(id string, restore, temporary bool) (string, error) {
 		token, err = spotify.LoginLibrary(ctx, id, func(url string) error {
 			runtime.BrowserOpenURL(a.ctx, url)
 			return nil
-		}, a.http != nil)
+		}, true) // A new PC may already have a different Spotify account in the browser.
 		if err != nil {
 			return "", err
 		}

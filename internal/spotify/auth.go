@@ -153,7 +153,7 @@ func login(ctx context.Context, clientID string, open func(string) error, scopes
 		}
 		select {
 		case code <- q.Get("code"):
-			io.WriteString(w, "Вернитесь в TunePort. Эту вкладку можно закрыть.\nReturn to TunePort. You can close this tab.")
+			io.WriteString(w, "Ответ Spotify получен. Вернитесь в TunePort, чтобы узнать результат входа. Эту вкладку можно закрыть.\nSpotify responded. Return to TunePort to check the sign-in result. You can close this tab.")
 		default:
 			w.WriteHeader(http.StatusConflict)
 		}

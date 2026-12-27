@@ -78,6 +78,22 @@ func TestInvalidSearchNeverCached(t *testing.T) {
 	}
 }
 
+func TestProfileForbidden(t *testing.T) {
+	calls := 0
+	h := &http.Client{Transport: fakeTransport(func(r *http.Request) (*http.Response, error) {
+		calls++
+		if r.URL.Path != "/v1/me" {
+			t.Fatal(r.URL.Path)
+		}
+		return response(http.StatusForbidden, "private diagnostic"), nil
+	})}
+	client, err := Connect(context.Background(), h, testCache(t), "client", 2)
+	if client != nil || calls != 1 || err == nil || !strings.Contains(err.Error(), "403") ||
+		!strings.Contains(err.Error(), "Client ID") || strings.Contains(err.Error(), "private diagnostic") {
+		t.Fatal(client, calls, err)
+	}
+}
+
 func TestRefreshStopsWithRequest(t *testing.T) {
 	old := http.DefaultTransport
 	defer func() { http.DefaultTransport = old }()

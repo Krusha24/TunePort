@@ -338,6 +338,9 @@ func (c *Client) get(ctx context.Context, path string, dst any) error {
 			}
 			continue
 		}
+		if res.StatusCode == http.StatusForbidden && path == "/me" {
+			return errors.New("Spotify не дал доступ к профилю (HTTP 403). Проверьте аккаунт в браузере и Client ID. Аккаунт должен иметь доступ к приложению в Spotify Dashboard.")
+		}
 		if res.StatusCode == 404 {
 			return ErrNotFound
 		}

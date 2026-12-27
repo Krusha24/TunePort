@@ -101,6 +101,7 @@ const backend: Record<string, string> = {
   'время для входа истекло': 'Sign-in timed out.',
   'вход отменён': 'Sign-in canceled.',
   'не удалось подтвердить вход в Spotify': 'Could not verify Spotify sign-in.',
+  'Spotify не дал доступ к профилю (HTTP 403). Проверьте аккаунт в браузере и Client ID. Аккаунт должен иметь доступ к приложению в Spotify Dashboard.': 'Spotify denied profile access (HTTP 403). Check your browser account and Client ID. The account must have access to the app in Spotify Dashboard.',
   'достигнут заданный предел запросов': 'Request limit reached.',
   'запись Spotify недоступна': 'Spotify track unavailable.',
   'Не удалось связаться со Spotify. Проверьте подключение и повторите попытку': 'Could not reach Spotify. Check your connection and retry.',
@@ -140,6 +141,7 @@ const backend: Record<string, string> = {
 }
 
 export function message(text?: string): string {
+  if (text?.startsWith('Error: ')) text = text.slice(7)
   if (!text || language === 'ru') return text || ''
   if (Object.hasOwn(backend, text)) return backend[text]
   if (Object.hasOwn(english, text)) return english[text as keyof typeof english]
