@@ -1,9 +1,17 @@
 // Check the working tree, including untracked files. Never print matched values.
 import { execFileSync } from 'node:child_process'
-import { lstatSync, readFileSync } from 'node:fs'
+import { lstatSync, readFileSync, realpathSync } from 'node:fs'
+import { fileURLToPath } from 'node:url'
 
 const git = (...args) => execFileSync('git', args, { encoding: 'utf8' }).split('\0').filter(Boolean)
+const root = realpathSync(fileURLToPath(new URL('../', import.meta.url)))
+if (realpathSync(process.cwd()) !== root || realpathSync(git('rev-parse', '--show-toplevel')[0].trim()) !== root) {
+  throw new Error('Run from the root of a TunePort Git checkout')
+}
 const files = git('ls-files', '-z', '--cached', '--others', '--exclude-standard')
+if (!['go.mod', 'desktop/main.go', 'desktop/frontend/package.json', 'LICENSE'].every(path => files.includes(path))) {
+  throw new Error('Missing required TunePort sources')
+}
 const ignored = new Set(git('ls-files', '-z', '--cached', '--ignored', '--exclude-standard'))
 const rules = {
   'private key': /-----BEGIN [\w ]*PRIVATE KEY-----/,

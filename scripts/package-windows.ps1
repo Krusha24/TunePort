@@ -4,8 +4,7 @@ function Assert-CleanTree {
     $changes = git status --porcelain
     if ($LASTEXITCODE -or $changes) { throw 'Source packaging requires a clean Git checkout' }
 }
-Push-Location (Split-Path $PSScriptRoot)
-try {
+function Build-Packages {
     $version = (Get-Content desktop/frontend/package.json -Raw | ConvertFrom-Json).version
     if ($version -notmatch '^\d+\.\d+\.\d+$') { throw 'Expected a numeric release version' }
     $out = Join-Path $PWD "dist\$version"
@@ -14,11 +13,8 @@ try {
     $setup = "$prefix-setup.exe"
     $zip = "$prefix-portable.zip"
     if ((go env GOOS) -ne 'windows' -or (go env GOARCH) -ne 'amd64') { throw 'Requires Windows x64' }
-    $compiler = (Get-Command $ISCC -CommandType Application).Source
     if ($IncludeSource) {
         Assert-CleanTree
-        $revision = git rev-parse --verify HEAD
-        if ($LASTEXITCODE) { throw 'Missing source commit' }
         node scripts/check-public.mjs
         if ($LASTEXITCODE) { throw 'Review source files' }
     }
@@ -55,7 +51,43 @@ try {
     Get-FileHash -Algorithm SHA256 -LiteralPath $files | ForEach-Object {
         '{0}  {1}' -f $_.Hash.ToLowerInvariant(), (Split-Path $_.Path -Leaf)
     } | Set-Content (Join-Path $out 'SHA256SUMS.txt') -Encoding ascii
-    & "$PSScriptRoot\verify-windows.ps1" -Directory $out -Version $version -IncludeSource:$IncludeSource
+    & .\scripts\verify-windows.ps1 -Directory $out -Version $version -IncludeSource:$IncludeSource
+}
+
+# Git status does not report ignored inputs (including Vite public assets).
+# Build the binaries and source archive from the same isolated revision.
+Push-Location (Split-Path $PSScriptRoot)
+try {
+    if ((git rev-parse --show-prefix) -or $LASTEXITCODE) { throw 'Run from a TunePort Git checkout' }
+    Assert-CleanTree
+    $revision = git rev-parse --verify HEAD
+    if ($LASTEXITCODE) { throw 'Missing source commit' }
+    $compiler = (Get-Command $ISCC -CommandType Application).Source
+    $stage = Join-Path ([IO.Path]::GetTempPath()) ("tuneport-" + [guid]::NewGuid().ToString('N'))
+    New-Item -ItemType Directory -Path $stage | Out-Null
+    try {
+        git clone --quiet --no-checkout --no-hardlinks . $stage
+        if ($LASTEXITCODE) { throw 'Cannot isolate build inputs' }
+        Push-Location $stage
+        try {
+            git checkout --quiet --detach $revision
+            if ($LASTEXITCODE -or (git rev-parse HEAD) -ne $revision) { throw 'Wrong build revision' }
+            npm.cmd ci --prefix desktop/frontend --no-audit --no-fund --prefer-offline
+            if ($LASTEXITCODE) { throw 'Dependency installation failed' }
+            Build-Packages
+            $v = (Get-Content desktop/frontend/package.json -Raw | ConvertFrom-Json).version
+        } finally { Pop-Location }
+        if ((git rev-parse HEAD) -ne $revision) { throw 'Commit changed during build' }
+        $dest = Join-Path $PWD "dist\$v"
+        if (!$IncludeSource -and (Test-Path -LiteralPath "$dest\TunePort-$v-source.zip")) {
+            throw 'Existing source ZIP: use -IncludeSource or move the previous package first'
+        }
+        New-Item -ItemType Directory -Force -Path $dest | Out-Null
+        Get-ChildItem -File -LiteralPath "$stage\dist\$v" | Copy-Item -Destination $dest -Force
+        & "$PSScriptRoot\verify-windows.ps1" -Directory $dest -Version $v -IncludeSource:$IncludeSource
+    } finally {
+        Remove-Item -LiteralPath $stage -Recurse -Force
+    }
 } finally {
     Pop-Location
 }

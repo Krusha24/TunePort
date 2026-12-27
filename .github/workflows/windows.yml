@@ -45,7 +45,17 @@ jobs:
           if ((Get-FileHash $setup).Hash -ne '9c73c3bae7ed48d44112a0f48e66742c00090bdb5bef71d9d3c056c66e97b732') { throw 'Invalid Inno Setup checksum' }
           $proc = Start-Process $setup -Wait -PassThru -ArgumentList "/VERYSILENT /SUPPRESSMSGBOXES /NORESTART /CURRENTUSER /PORTABLE /DIR=`"$tools`""
           if ($proc.ExitCode) { throw 'Inno Setup extraction failed' }
-          ./scripts/package-windows.ps1 -ISCC "$tools\ISCC.exe" -IncludeSource
+          $probe = 'desktop/frontend/public/collection.json'
+          if (Test-Path $probe) { throw 'Unexpected public asset' }
+          $marker = "build-isolation-$([guid]::NewGuid())"
+          try {
+            Set-Content -Path $probe -Value $marker -Encoding ascii
+            ./scripts/package-windows.ps1 -ISCC "$tools\ISCC.exe" -IncludeSource
+            $exe = "dist/${{ steps.app.outputs.version }}/TunePort.exe"
+            if ([Text.Encoding]::ASCII.GetString([IO.File]::ReadAllBytes($exe)).Contains($marker)) {
+              throw 'An ignored asset was embedded in the release'
+            }
+          } finally { Remove-Item -LiteralPath $probe -ErrorAction SilentlyContinue }
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: TunePort-${{ steps.app.outputs.version }}-windows-x64

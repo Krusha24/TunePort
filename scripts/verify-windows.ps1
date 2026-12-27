@@ -8,6 +8,9 @@ if ($Version -notmatch '^\d+\.\d+\.\d+$') { throw 'Invalid version' }
 $prefix = "TunePort-$Version-windows-x64"
 $expected = @('TunePort.exe', "$prefix-setup.exe", "$prefix-portable.zip")
 if ($IncludeSource) { $expected += "TunePort-$Version-source.zip" }
+elseif (Test-Path -LiteralPath (Join-Path $Directory "TunePort-$Version-source.zip")) {
+    throw 'Unexpected source ZIP without -IncludeSource'
+}
 $lines = @(Get-Content -LiteralPath (Join-Path $Directory 'SHA256SUMS.txt'))
 if ($lines.Count -ne $expected.Count) { throw 'Unexpected checksum count' }
 foreach ($file in $expected) {
