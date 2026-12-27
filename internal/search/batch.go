@@ -71,7 +71,7 @@ func (e *Engine) indexTracks(items []spotify.Track) {
 		return
 	}
 	for _, t := range items {
-		if t.ID == "" || e.indexed[t.ID] || t.Playable == nil || !*t.Playable {
+		if t.ID == "" || e.indexed[t.ID] || t.Playable == nil && t.Restrictions == nil {
 			continue
 		}
 		e.indexed[t.ID] = true
@@ -131,6 +131,9 @@ func (e *Engine) Batch(ctx context.Context, sources []Source, rows []Result, sav
 			for _, c := range r.Candidates {
 				e.indexTracks([]spotify.Track{c.Track})
 			}
+			for _, c := range r.Unavailable {
+				e.indexTracks([]spotify.Track{c.Track})
+			}
 			if key != "" && len(r.Candidates) > 0 && (r.Status == "auto" || r.Note == "Ручное подтверждение") {
 				a := r.Candidates[0].Track.Album
 				if a.ID != "" && strings.EqualFold(clean(a.Name), clean(s.Album)) {
@@ -160,6 +163,7 @@ func (e *Engine) Batch(ctx context.Context, sources []Source, rows []Result, sav
 	// Reuse exact candidates before any further network calls.
 	for stage := 1; stage <= 2; stage++ {
 		e.stage = stage
+		resolved := make(map[Source]int)
 		for _, i := range order {
 			if stage == 1 && rows[i].Status != "" || stage == 2 && !rows[i].Pending {
 				continue
@@ -171,9 +175,23 @@ func (e *Engine) Batch(ctx context.Context, sources []Source, rows []Result, sav
 			if e.OnTrack != nil {
 				e.OnTrack(i, stage == 2)
 			}
-			r, err := e.Find(ctx, sources[i])
-			if err != nil {
-				return err
+			key := sources[i]
+			key.Order = 0
+			var r Result
+			if first, ok := resolved[key]; ok {
+				r = rows[first]
+				r.Source = sources[i]
+				r.Candidates = append([]Candidate(nil), r.Candidates...)
+				if stage == 1 {
+					e.remaining[key.albumKey()]--
+				}
+			} else {
+				var err error
+				r, err = e.Find(ctx, sources[i])
+				if err != nil {
+					return err
+				}
+				resolved[key] = i
 			}
 			rows[i] = r
 			if save != nil {

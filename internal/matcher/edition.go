@@ -6,13 +6,17 @@ import (
 )
 
 var (
-	albumEdition  = regexp.MustCompile(`^(?:instrumentals?|instrumental version|инструментал|караоке|karaoke|acoustic|acoustic version|sped up|slowed|slowed reverb|nightcore|live|demo|remixes|ремиксы)$`)
-	speedModifier = regexp.MustCompile(`\b(?:super|ultra|extra|slightly|very|extreme)\b`)
-	groups        = regexp.MustCompile(`[\[({][^\])}]*[\])}]`)
-	credits       = regexp.MustCompile(`(?i)\b(?:prod\.?\s*by|feat|ft)\b.*$`)
-	noise         = regexp.MustCompile(`(?i)\b(?:(?:original|album)\s+version|explicit|clean|bonus\s+track)\b|из т/с`)
-	bare          = regexp.MustCompile(`(?i)\s+(?:spe(?:e)?d\s*up|slowed|nightcore|remix|instrumental|karaoke|acoustic|live|cover|8d|bass\s*boost|reverb)$`)
-	versions      = map[string]*regexp.Regexp{
+	speedDetail  = regexp.MustCompile(`\b(?:super|ultra|extra|slightly|very|extreme|percent|x)\b|\d+x?`)
+	albumEdition = regexp.MustCompile(`^(?:instrumentals?|instrumental version|инструментал|караоке|karaoke|acoustic|acoustic version|sped up|slowed|slowed reverb|nightcore|live|demo|remixes|ремиксы)$`)
+	groups       = regexp.MustCompile(`[\[({][^\])}]*[\])}]`)
+	credits      = regexp.MustCompile(`(?i)\b(?:prod\.?\s*by|feat|ft)\b.*$`)
+	noise        = regexp.MustCompile(`(?i)\b(?:(?:original|album)\s+version|bonus\s+track)\b|из т/с`)
+	bare         = regexp.MustCompile(`(?i)\s+(?:radio edit|extended mix|spe(?:e)?d\s*up|slowed|nightcore|remix|instrumental|karaoke|acoustic|live|cover|8d|bass\s*boost|reverb)$`)
+	versions     = map[string]*regexp.Regexp{
+		"clean":        regexp.MustCompile(`\bclean\b`),
+		"explicit":     regexp.MustCompile(`\bexplicit\b`),
+		"radio":        regexp.MustCompile(`\bradio edit\b`),
+		"extended":     regexp.MustCompile(`\bextended mix\b`),
 		"language":     regexp.MustCompile(`^(?:russian|english|japanese|korean|spanish|chinese) (?:ver|version)$`),
 		"soundtrack":   regexp.MustCompile(`^из (?:сериала|фильма|т с|к ф) .+`),
 		"spedup":       regexp.MustCompile(`spe(?:e)?d\s*up|\bsped\b|ускорен|спидап`),
@@ -51,12 +55,18 @@ func parse(r Recording) edition {
 
 func (e edition) annotate(part string) bool {
 	found := false
-	part = normalize(part)
+	part = normalize(strings.ReplaceAll(part, "%", " percent "))
 	for tag, rx := range versions {
 		if rx.MatchString(part) {
 			e.tags[tag] = true
+			detail := part
+			if tag == "spedup" || tag == "slowed" {
+				detail = tag + " " + strings.Join(speedDetail.FindAllString(part, -1), " ")
+			}
 			if e.details[tag] == "" {
-				e.details[tag] = part
+				e.details[tag] = detail
+			} else if e.details[tag] != detail {
+				e.details[tag] += "|" + detail
 			}
 			found = true
 		}
@@ -72,7 +82,7 @@ func (e edition) base(text string) string {
 		}
 		return group
 	})
-	text = strings.TrimSpace(credits.ReplaceAllString(text, ""))
+	text = strings.TrimSpace(text)
 	for {
 		if i := strings.LastIndexAny(text, "-–—"); i > 0 && e.annotate(text[i:]) {
 			text = strings.TrimSpace(text[:i])
@@ -85,7 +95,7 @@ func (e edition) base(text string) string {
 		}
 		break
 	}
-	return normalize(text)
+	return normalize(credits.ReplaceAllString(text, ""))
 }
 
 func penalty(source, candidate set) float64 {

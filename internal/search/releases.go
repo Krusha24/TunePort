@@ -3,6 +3,8 @@ package search
 import (
 	"strings"
 	"time"
+
+	"tuneport/internal/matcher"
 )
 
 // Spotify supplies day, month or year precision. Compare ranges rather than
@@ -40,7 +42,7 @@ func preferRelease(s Source, tracks []Candidate, hints []Hint) map[string]bool {
 	for i, c := range tracks {
 		t := c.Track
 		if c.Rating.Status == "auto" && t.DurationMS > 0 && c.Rating.DurationDeltaMS <= 50 &&
-			same(s.Title, t.Name) && same(s.Artist, t.Recording().Artist) && clean(t.Album.Name) != "" {
+			same(s.Title, t.Name) && matcher.SameCredits(clean(s.Artist), clean(t.Recording().Artist)) && clean(t.Album.Name) != "" {
 			pool = append(pool, i)
 		}
 	}

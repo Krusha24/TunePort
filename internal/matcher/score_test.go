@@ -154,6 +154,32 @@ func TestEditions(t *testing.T) {
 	}
 }
 
+func TestExplicitContradictions(t *testing.T) {
+	base := Recording{Title: "Северный ветер над заливом в июле", Artist: "Северный ансамбль", Album: "Июль", DurationMS: 180000}
+	for _, pair := range [][2]string{
+		{" (Explicit)", " (Clean)"}, {" (A Cover)", " (B Cover)"}, {" (Slowed 0.8x)", " (Slowed 0.9x)"},
+		{" (Sped Up 110%)", " (Sped Up 125%)"}, {" (Live) (Live at West)", " (Live) (Live at East)"},
+		{"", " prod. by Band - Remix"}, {"", " (Radio Edit)"}, {"", " - Extended Mix"}, {" (Part 1)", " (Part 2)"}, {" 1", " 2"},
+	} {
+		a, b := base, base
+		a.Title += pair[0]
+		b.Title += pair[1]
+		if Compare(a, b).Status == "auto" || Compare(b, a).Status == "auto" || Compare(b, b).Status != "auto" {
+			t.Fatal(pair)
+		}
+	}
+	a, b := base, base
+	a.Artist += " 1"
+	b.Artist += " 2"
+	if Compare(a, b).Status == "auto" {
+		t.Fatal("different artist numbers")
+	}
+	a.Artist, b.Artist = "Край", "Краи\u0306"
+	if Compare(a, b).Status != "auto" {
+		t.Fatal("canonical equivalents")
+	}
+}
+
 func TestBest(t *testing.T) {
 	a := Recording{"Test", "Singer", "Album", 200000}
 	if i, r := Best(a, nil); i != -1 || r.Status != "none" {

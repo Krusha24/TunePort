@@ -136,6 +136,25 @@ func rank(source Source, tracks []Candidate, hints []Hint) string {
 	return best.Status
 }
 
+func (r *Result) rank() {
+	for _, blocked := range r.Unavailable {
+		code := isrc(blocked.Track.ExternalIDs.ISRC)
+		d := blocked.Track.DurationMS
+		if code == "" || d <= 0 {
+			continue
+		}
+		for i := range r.Candidates {
+			c := &r.Candidates[i]
+			other := c.Track.DurationMS
+			if c.Rating.Status == "auto" && other > 0 && max(d, other)-min(d, other) > matcher.DurationToleranceMS && isrc(c.Track.ExternalIDs.ISRC) == code {
+				c.Rating.Status = "review"
+				c.Rating.Reasons = append(c.Rating.Reasons, "Издания с одним ISRC отличаются больше чем на 5 с")
+			}
+		}
+	}
+	r.Status = rank(r.Source, r.Candidates, r.Hints)
+}
+
 func (e *Engine) Find(ctx context.Context, s Source) (Result, error) {
 	source := s.Recording()
 	out := Result{Source: s, Status: "none", Google: GoogleLink(source)}
@@ -174,7 +193,7 @@ func (e *Engine) Find(ctx context.Context, s Source) (Result, error) {
 			}
 			out.Candidates = append(out.Candidates, c)
 		}
-		out.Status = rank(s, out.Candidates, out.Hints)
+		out.rank()
 	}
 	key := s.albumKey()
 	if e.stage != 2 {
@@ -208,14 +227,17 @@ func (e *Engine) Find(ctx context.Context, s Source) (Result, error) {
 		}
 	}
 	if e.index != nil {
-		for _, t := range e.index[titleKey(s.Title)] {
-			if seen[t.ID] || t.Playable == nil || !*t.Playable {
+		bucket := e.index[titleKey(s.Title)]
+		for _, t := range bucket {
+			if seen[t.ID] || decision.Rejected[t.ID] || t.Playable == nil || !*t.Playable || t.Restrictions != nil && t.Restrictions.Reason != "" {
 				continue
 			}
 			r := matcher.Compare(source, t.Recording())
 			if r.Status == "auto" && r.Title == 1 && r.Artist >= 0.95 &&
 				(clean(s.Album) != "" && strings.EqualFold(clean(s.Album), clean(t.Album.Name)) || clean(s.Album) == "" && s.DurationMS > 0 && t.DurationMS > 0 && r.DurationDeltaMS <= 1000) {
-				add([]spotify.Track{t}, "index")
+				// Exact album is a cache-hit condition, not a reason to hide contenders.
+				add(bucket, "index")
+				break
 			}
 		}
 	}
@@ -270,7 +292,7 @@ func (e *Engine) Find(ctx context.Context, s Source) (Result, error) {
 			return out, ctx.Err()
 		}
 		// A corroborated recording may already be in the shortlist.
-		out.Status = rank(s, out.Candidates, out.Hints)
+		out.rank()
 		used := map[string]bool{}
 		for _, q := range queries {
 			used[strings.ToLower(q)] = true
@@ -369,16 +391,6 @@ func (e *Engine) Find(ctx context.Context, s Source) (Result, error) {
 					continue
 				}
 				add([]spotify.Track{alt}, edition.Origin)
-				if t.DurationMS > 0 && alt.DurationMS > 0 && max(t.DurationMS, alt.DurationMS)-min(t.DurationMS, alt.DurationMS) > matcher.DurationToleranceMS {
-					for i := range out.Candidates {
-						c := &out.Candidates[i]
-						if c.Track.ID == alt.ID && c.Rating.Status == "auto" {
-							c.Rating.Status = "review"
-							c.Rating.Reasons = append(c.Rating.Reasons, "Издания с одним ISRC отличаются больше чем на 5 с")
-						}
-					}
-					out.Status = rank(s, out.Candidates, out.Hints)
-				}
 			}
 			if len(tried) >= 2 {
 				break
@@ -419,7 +431,7 @@ func (r *Result) Rescore() {
 		c := &r.Candidates[i]
 		c.Rating = matcher.Compare(r.Source.Recording(), c.Track.Recording())
 	}
-	r.Status = rank(r.Source, r.Candidates, r.Hints)
+	r.rank()
 	r.Note = ""
 	if r.Status == "review" && r.Candidates[0].Rating.Status == "auto" {
 		r.Note = "Несколько близких совпадений"

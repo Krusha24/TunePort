@@ -58,6 +58,47 @@ func TestIndexRequiresRightAlbumAndHonorsRejections(t *testing.T) {
 	}
 }
 
+func TestRepeatAndIndexKeepCompetingEditions(t *testing.T) {
+	for _, blocked := range []bool{false, true} {
+		for _, reverse := range []bool{false, true} {
+			s := Source{ID: "one", Title: "Signal", Artist: "Band", Album: "Collection", DurationMS: 180000, Order: 1}
+			sources := []Source{s, s, s}
+			sources[1].Order = 2
+			sources[2].ID, sources[2].Order = "other", 3
+			a, b := track("a", s.Title), track("b", s.Title)
+			yes := true
+			a.Playable, b.Playable = &yes, &yes
+			a.DurationMS, b.DurationMS = 180000, 180100
+			b.Album.Name += " deluxe"
+			if blocked {
+				a.Restrictions = &struct {
+					Reason string `json:"reason"`
+				}{"market"}
+				a.DurationMS, b.DurationMS = 176000, 184000
+				b.Album = a.Album
+				a.ExternalIDs.ISRC = "ZZABC2600001"
+				b.ExternalIDs = a.ExternalIDs
+			}
+			items := []spotify.Track{a, b}
+			if reverse {
+				items[0], items[1] = items[1], items[0]
+			}
+			c := &fakeCatalog{results: [][]spotify.Track{items, items}}
+			e := New(c, nil, false, sources)
+			e.Mode = "economy"
+			rows := make([]Result, len(sources))
+			if err := e.Batch(context.Background(), sources, rows, nil); err != nil {
+				t.Fatal(err)
+			}
+			for i, r := range rows {
+				if r.Status != "review" || r.Source.Order != i+1 {
+					t.Fatal(blocked, reverse, i, r)
+				}
+			}
+		}
+	}
+}
+
 func TestDecisionOverride(t *testing.T) {
 	d := map[string]Decision{}
 	if err := ImportDecisions([]byte(`[{"ID":"src","Original":"1234567890123456789012","Expected":"2234567890123456789012"}]`), d); err != nil {

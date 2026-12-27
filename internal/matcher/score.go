@@ -6,6 +6,8 @@ import (
 	"regexp"
 	"strings"
 	"unicode"
+
+	"golang.org/x/text/unicode/norm"
 )
 
 type Recording struct {
@@ -33,7 +35,7 @@ const (
 func normalize(text string) string {
 	var out strings.Builder
 	space := false
-	for _, r := range strings.ToLower(text) {
+	for _, r := range strings.ToLower(norm.NFC.String(text)) {
 		if r == 'ё' {
 			r = 'е'
 		}
@@ -165,6 +167,11 @@ func sameLineup(a, b string) bool {
 	return matchLineup(a, b, false)
 }
 
+// SameCredits allows reordered collaborators, but not fuzzy or alias matches.
+func SameCredits(a, b string) bool {
+	return strings.TrimSpace(a) != "" && (strings.EqualFold(a, b) || sameLineup(a, b))
+}
+
 func matchLineup(a, b string, aliases bool) bool {
 	key := func(name string) string {
 		if aliases {
@@ -197,6 +204,21 @@ func matchLineup(a, b string, aliases bool) bool {
 		counts[name]--
 	}
 	return true
+}
+
+var numberToken = regexp.MustCompile(`^\p{N}+$`)
+
+func conflictingNumbers(a, b string) bool {
+	left, right := strings.Fields(a), strings.Fields(b)
+	if len(left) != len(right) {
+		return false
+	}
+	for i, word := range left {
+		if word != right[i] && numberToken.MatchString(word) && numberToken.MatchString(right[i]) {
+			return true
+		}
+	}
+	return false
 }
 
 func Compare(source, candidate Recording) Result {
@@ -240,15 +262,13 @@ func Compare(source, candidate Recording) Result {
 			r.Reasons = append(r.Reasons, "Вероятно, концертная запись: совпали альбом и длительность, но в источнике нет Live")
 		}
 	}
-	for _, tag := range []string{"remix", "remaster", "live", "language", "soundtrack"} {
+	for _, tag := range []string{"remix", "remaster", "live", "language", "soundtrack", "cover", "spedup", "slowed", "radio", "extended"} {
 		if a.tags[tag] && b.tags[tag] && a.details[tag] != b.details[tag] {
 			r.EditionPenalty = max(r.EditionPenalty, 0.15)
 		}
 	}
-	for _, tag := range []string{"spedup", "slowed"} {
-		if a.tags[tag] && b.tags[tag] && speedModifier.FindString(a.details[tag]) != speedModifier.FindString(b.details[tag]) {
-			r.EditionPenalty = max(r.EditionPenalty, 0.15)
-		}
+	if conflictingNumbers(a.title, b.title) || (!sameLineup(source.Artist, candidate.Artist) && conflictingNumbers(normalize(source.Artist), normalize(candidate.Artist))) {
+		r.Reasons = append(r.Reasons, "Различаются номера в названии или имени исполнителя")
 	}
 	score = min(1.0, score)
 	if len(a.tags) > 0 && r.EditionPenalty == 0 {
