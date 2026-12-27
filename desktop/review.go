@@ -16,7 +16,7 @@ import (
 )
 
 // Review files are never used as authorization to change a Spotify library.
-func (a *App) Review(src []search.Source) ([]search.Result, error) {
+func (a *App) Review(src []search.Source) (*SavedReview, error) {
 	a.work.Lock()
 	defer a.work.Unlock()
 	var rows []search.Result
@@ -55,7 +55,7 @@ func (a *App) Review(src []search.Source) ([]search.Result, error) {
 	return a.beginReview(rows)
 }
 
-func (a *App) FreeSearch(src []search.Source) ([]search.Result, error) {
+func (a *App) FreeSearch(src []search.Source) (*SavedReview, error) {
 	ctx, end, err := a.begin()
 	if err != nil {
 		return nil, err
@@ -73,13 +73,13 @@ func (a *App) FreeSearch(src []search.Source) ([]search.Result, error) {
 	return a.beginReview(rows)
 }
 
-func (a *App) beginReview(rows []search.Result) ([]search.Result, error) {
+func (a *App) beginReview(rows []search.Result) (*SavedReview, error) {
 	id, err := a.snapshot("review", rows, 0, false)
 	if err != nil {
 		return nil, err
 	}
 	a.rows, a.offline, a.active = rows, true, id
-	return rows, nil
+	return &SavedReview{ID: id, Rows: rows}, nil
 }
 
 // Extend the current offline review in place. The separate .edits file keeps
@@ -92,6 +92,10 @@ func (a *App) FindMissing() ([]search.Result, error) {
 	defer end()
 	if !a.offline || !strings.HasPrefix(a.active, "review-") || len(a.rows) == 0 {
 		return nil, errors.New("Откройте список для ручной проверки")
+	}
+	// Enrichment replaces the row status, so migrate implicit skips first.
+	if err := a.preserveMarks(); err != nil {
+		return nil, err
 	}
 	rows, err := search.NewCatalogs(a.db).FillFromCharts(ctx, a.rows, func(done, total int) {
 		runtime.EventsEmit(a.ctx, "charts-progress", done, total)
@@ -115,6 +119,18 @@ func (a *App) FindMissing() ([]search.Result, error) {
 	return rows, nil
 }
 
+func (a *App) preserveMarks() error {
+	var e edits
+	if err := a.readLocal(a.active, ".edits", &e); err != nil && !errors.Is(err, os.ErrNotExist) {
+		return err
+	}
+	if len(e.Marks) == len(a.rows) {
+		return nil
+	}
+	e.Marks = e.reviewMarks(a.rows)
+	return writeFile(a.localPath(a.active, ".edits"), e)
+}
+
 func (a *App) OpenSearch(index int, google bool) {
 	a.work.Lock()
 	defer a.work.Unlock()
@@ -129,11 +145,11 @@ func (a *App) OpenSearch(index int, google bool) {
 	runtime.BrowserOpenURL(a.ctx, link)
 }
 
-func (a *App) PasteTrack(index int, link string) (search.Candidate, error) {
+func (a *App) PasteTrack(index int, link, reviewID string) (search.Candidate, error) {
 	a.work.Lock()
 	defer a.work.Unlock()
 	var empty search.Candidate
-	if index < 0 || index >= len(a.rows) || a.rows[index].Pending {
+	if reviewID != a.active || index < 0 || index >= len(a.rows) || a.rows[index].Pending {
 		return empty, errors.New("Недоступная позиция")
 	}
 	link = strings.TrimSpace(link)

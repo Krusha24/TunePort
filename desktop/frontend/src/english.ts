@@ -1,4 +1,6 @@
 export const english = {
+  "Правки не сохранены.": "Changes have not been saved.",
+  "Повторить сохранение": "Retry saving",
   "Доступно для отката: {0}": "Available to undo: {0}",
   "Заменено более поздним переносом: {0}": "Superseded by a later transfer: {0}",
   "Откат не подтверждён: {0}": "Unconfirmed removals: {0}",

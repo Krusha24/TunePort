@@ -245,7 +245,8 @@ function remainingTime(seconds: number) {
     .map(v => String(v).padStart(2, '0')).join(':')
 }
 
-function SearchProgress({ stats, tracks, wait, budget, budgetReached, paused, resume, review }: {
+function SearchProgress({ stats, tracks, wait, budget, budgetReached, paused, resume, review, stop }: {
+  stop: () => Promise<void>
   stats: typeof initialSearch
   tracks: Source[]
   wait: SpotifyWait | null
@@ -330,7 +331,7 @@ function SearchProgress({ stats, tracks, wait, budget, budgetReached, paused, re
           <button className="soft" disabled={stopping} onClick={async () => {
             setStopping(true)
             try {
-              await api.Cancel()
+              await stop()
             } catch (e) {
               setFailure(String(e))
               setStopping(false)
@@ -428,7 +429,7 @@ function Comparison({ result, chosen, decide, close }: {
   )
 }
 
-function WindowBar() {
+function WindowBar({ close }: { close: () => void }) {
   const [maximized, setMaximized] = useState(false)
   useEffect(() => {
     const update = () => window.runtime?.WindowIsMaximised?.().then(setMaximized)
@@ -447,7 +448,7 @@ function WindowBar() {
       >
         {maximized ? <Copy /> : <Square />}
       </button>
-      <button title={tr('Закрыть')} onClick={() => window.runtime.Quit()}>
+      <button title={tr('Закрыть')} onClick={close}>
         <X />
       </button>
     </div>
@@ -581,6 +582,12 @@ function App() {
     [choices, choose] = useState<string[]>([])
   const [marks, setMarks] = useState<ReviewMark[]>([])
   const savingReview = useRef(Promise.resolve())
+  const unsaved = useRef<null | (() => Promise<void>)>(null)
+  const revision = useRef(0)
+  const pendingPaste = useRef<null | { index: number; choices: string[]; marks: ReviewMark[]; duplicates: boolean }>(null)
+  const [pasting, setPasting] = useState(false)
+  const operation = useRef<AbortController | null>(null)
+  const [saveError, setSaveError] = useState('')
   const [history, setHistory] = useState<Transfer[]>([]),
     [finished, finish] = useState<Transfer | null>(null)
   const [local, setLocal] = useState<LocalEntry[]>([])
@@ -747,6 +754,7 @@ function App() {
     setProvider('all')
   }
   function go(n: number) {
+    revision.current++
     setPurge(null)
     setSettingsTab(0)
     setSavedSettings(false)
@@ -762,14 +770,24 @@ function App() {
     setStep(n)
   }
   function clearResults() {
+    revision.current++
     setMarks([])
     setState(null)
     choose([])
     finish(null)
     setStep(0)
   }
-  async function run(title: string, fn: () => Promise<void>, total = 0) {
-    if (busy) return
+  async function stop() {
+    const current = operation.current
+    if (!current || current.signal.aborted) return
+    current.abort()
+    await api.Cancel()
+  }
+  async function run(title: string, fn: (signal: AbortSignal) => Promise<void>, total = 0) {
+    if (busy || operation.current) return
+    const current = new AbortController()
+    operation.current = current
+    revision.current++
     confirm('')
     warn('')
     setBusy(title)
@@ -777,10 +795,14 @@ function App() {
     tick({ done: 0, calls: 0, total, label: '' })
     try {
       await savingReview.current
-      await fn()
+      if (current.signal.aborted) throw 'context canceled'
+      if (unsaved.current) await unsaved.current()
+      if (current.signal.aborted) throw 'context canceled'
+      await fn(current.signal)
     } catch (e) {
       warn(String(e) === 'context canceled' ? tr('Операция остановлена') : String(e))
     } finally {
+      operation.current = null
       setBusy('')
     }
   }
@@ -835,9 +857,10 @@ function App() {
       confirm('setup')
       return
     }
-    run(tr('Подтвердите вход в браузере'), async () => {
+    run(tr('Подтвердите вход в браузере'), async signal => {
       await api.SaveSettings(s)
       setSavedValues(s)
+      if (signal.aborted) throw 'context canceled'
       const name = await api.Connect(s.ClientID)
       login(name)
       setRestoreError('')
@@ -864,6 +887,7 @@ function App() {
     return queries.size
   }, [selected, reviewing])
   const results = state?.Rows ?? []
+  const reviewID = state?.ReviewID || state?.JobID || (state?.saved?.ID.startsWith('copy-') ? '' : state?.saved?.ID) || ''
   const freeResults = useMemo(() => results.some(r => r.chartsChecked || r.note?.includes('ListenBrainz') ||
     r.candidates?.some(c => c.origin === 'ListenBrainz' || c.origin === 'Kworb')), [state?.Rows])
   const missingCharts = results.filter(r => !r.pending && !r.chartsChecked && !r.candidates?.length && !r.unavailable?.length).length
@@ -925,12 +949,14 @@ function App() {
   )
   function review(file: boolean, free = false) {
     run(free ? tr('Ищем ссылки без входа') : tr('Открываем список'), async () => {
-      const rows = free ? await api.FreeSearch(selected) : await api.Review(file ? [] : selected)
-      if (!rows?.length) return
+      const view = free ? await api.FreeSearch(selected) : await api.Review(file ? [] : selected)
+      const rows = view?.Rows
+      if (!view || !rows?.length) return
       setMarks(rows.map(r => r.status === 'skipped' ? 'skip' : ''))
       setDuplicates(!!s.KeepDuplicates)
       finish(null)
       setState({
+        ReviewID: view.ID,
         Rows: rows,
         Complete: rows.filter((r) => !r.pending).length,
         Calls: 0,
@@ -957,13 +983,24 @@ function App() {
     })
   }
   function saveReview(updated: string[], nextMarks: ReviewMark[], keep: boolean) {
+    if (pendingPaste.current) {
+      Object.assign(pendingPaste.current, { choices: updated, marks: nextMarks, duplicates: keep })
+    }
     choose(updated)
     setMarks(nextMarks)
     // Keep rapid manual edits in order, and finish them before changing the active review.
-    savingReview.current = savingReview.current.then(() => api.SaveReview(updated, keep, nextMarks))
-      .catch(e => warn(String(e)))
+    const save = async () => {
+      await api.SaveReview(updated, keep, nextMarks, reviewID)
+      if (unsaved.current === save) {
+        unsaved.current = null
+        setSaveError('')
+      }
+    }
+    unsaved.current = save
+    savingReview.current = savingReview.current.then(save).catch(e => setSaveError(String(e)))
   }
   function selectID(i: number, id: string) {
+    if (pendingPaste.current?.index === i) revision.current++
     const updated = choices.slice(), nextMarks = marks.slice()
     updated[i] = id
     if (marks.length) nextMarks[i] = id ? '' : 'skip'
@@ -982,7 +1019,7 @@ function App() {
       nextMarks[i] = marks[i] === 'legacy' ? 'lastLegacy' : 'last'
     }
     run(tr('Сохраняем'), async () => {
-      await api.SaveReview(updated, duplicates, nextMarks)
+      await api.SaveReview(updated, duplicates, nextMarks, reviewID)
       choose(updated)
       setMarks(nextMarks)
       setEdit(-1)
@@ -990,18 +1027,30 @@ function App() {
     })
   }
   async function paste(i: number) {
+    if (pendingPaste.current) return
+    const snapshot = { index: i, choices, marks, duplicates }
+    pendingPaste.current = snapshot
+    setPasting(true)
+    const token = ++revision.current
     try {
-      const c = await api.PasteTrack(i, address)
+      const c = await api.PasteTrack(i, address, reviewID)
+      if (token !== revision.current) return
       const rows = results.map((r, n) =>
         n !== i || r.candidates?.some((v) => v.track.id === c.track.id)
           ? r
           : { ...r, candidates: [...(r.candidates || []), c] },
       )
       if (state) setState({ ...state, Rows: rows })
-      selectID(i, c.track.id)
+      const updated = snapshot.choices.slice(), nextMarks = snapshot.marks.slice()
+      updated[i] = c.track.id
+      if (nextMarks.length) nextMarks[i] = ''
+      saveReview(updated, nextMarks, snapshot.duplicates)
       setEdit(-1)
     } catch (e) {
-      setLinkError(String(e))
+      if (token === revision.current) setLinkError(String(e))
+    } finally {
+      pendingPaste.current = null
+      setPasting(false)
     }
   }
   const exportFree = (mode: 'source' | 'results' | 'file') =>
@@ -1020,7 +1069,7 @@ function App() {
     setSpotifyWait(null)
     run(
       searching,
-      async () => {
+      async signal => {
         const saved = reviewing ? state?.saved : undefined
         const searchSettings = saved?.Source
           ? { ...s, Mode: saved.Mode, Manual: saved.Manual, Catalogs: saved.Catalogs } : s
@@ -1028,37 +1077,12 @@ function App() {
           await api.SaveSettings(s)
           setSavedValues(s)
         }
-        const result = await api.Search(selected, searchSettings)
-        const prior = new Map(
-          results.flatMap((r, i) =>
-            (!reviewing && state?.saved) || (state?.offline && !saved?.Resume) || r.pending ? [] : [[r.source.order, choices[i]] as const],
-          ),
-        )
-        for (const [index, row] of (result.Rows || []).entries()) {
-          const id = prior.get(row.source.order)
-          if (
-            id &&
-            !row.pending &&
-            !row.candidates?.some((c) => c.track.id === id) &&
-            results.some(
-              (r) =>
-                r.source.order === row.source.order &&
-                r.candidates?.some((c) => c.origin === 'pasted' && c.track.id === id),
-            )
-          ) {
-            const c = await api.PasteTrack(index, 'spotify:track:' + id)
-            row.candidates = [...(row.candidates || []), c]
-          }
-        }
-        choose(
-          (result.Rows || []).map((r) => {
-            const old = prior.get(r.source.order)
-            if (r.pending || old === '') return ''
-            if (old && r.candidates?.some((c) => c.track.id === old)) return old
-            return r.status === 'auto' ? r.candidates![0].track.id : ''
-          }),
-        )
-        setMarks([])
+        if (signal.aborted) throw 'context canceled'
+        const resume = reviewing && (state?.JobID || (saved?.Resume && saved.ID)) || ''
+        const result = await api.Search(selected, searchSettings, resume)
+        choose(result.Choices || [])
+        setMarks(result.Marks || [])
+        if (!resume) setDuplicates(!!s.KeepDuplicates)
         setState({ ...result, saved: saved?.Source ? {
           ...saved, ID: result.JobID || saved.ID, Resume: true,
         } : undefined })
@@ -1105,6 +1129,11 @@ function App() {
     next(2)
   }
   function selection(ids: Set<number>, undo = false) {
+    if (unsaved.current) {
+      run(tr('Сохраняем'), async () => selection(ids, undo))
+      return
+    }
+    revision.current++
     setPreviousPick(undo ? null : picked)
     pick(ids)
     api.SaveSelection(libraryID.current, ++pickSequence.current, [...ids]).catch(e => warn(tr('Не удалось сохранить выделение: {0}', message(String(e)))))
@@ -1359,7 +1388,7 @@ function App() {
             </div>
             {edit === i && (
               <div className="compare">
-                <Comparison key={choices[i]} result={r} chosen={choices[i]} close={() => setEdit(-1)}
+                <Comparison key={choices[i]} result={r} chosen={choices[i]} close={() => { revision.current++; setEdit(-1) }}
                   decide={(id) => {
                     selectID(i, id)
                     const pos = visible.findIndex(row => row.i > i && !results[row.i].pending && results[row.i].status !== 'auto' && !choices[row.i] && marks[row.i] !== 'skip')
@@ -1384,12 +1413,13 @@ function App() {
                     aria-label={tr('Ссылка на запись')}
                     value={address}
                     onChange={(e) => {
+                      revision.current++
                       setAddress(e.target.value)
                       setLinkError('')
                     }}
                     placeholder={tr('Ссылка Spotify или spotify:track:…')}
                   />
-                  <button disabled={!address.trim()} className="soft">
+                  <button disabled={pasting || !address.trim()} className="soft">
                     {tr('Выбрать')}
                   </button>
                 </form>
@@ -1421,7 +1451,10 @@ function App() {
   )
   return (
     <div className={'shell ' + (collapsed ? 'compact' : '')}>
-      <WindowBar />
+      <WindowBar close={() => {
+        if (unsaved.current) run(tr('Сохраняем'), async () => window.runtime.Quit())
+        else window.runtime.Quit()
+      }} />
       <aside inert={!!busy || !!dialog}>
         <div className="brand">
           <img className="symbol" alt="" draggable={false} src="/tuneport.png" />
@@ -1486,6 +1519,10 @@ function App() {
                 <button aria-label={tr('Скрыть сообщение')} onClick={() => setRestoreError('')}><X /></button>
               </div>
             )}
+            {saveError && <div role="alert" className="alert">
+              <CircleAlert />{tr('Правки не сохранены.')} {message(saveError)}
+              <button onClick={() => run(tr('Сохраняем'), async () => {})}>{tr('Повторить сохранение')}</button>
+            </div>}
             {error && (
               <div role="alert" className="alert">
                 <CircleAlert />
@@ -1844,6 +1881,10 @@ function App() {
                 <footer>
                   <button onClick={() => returnToReview()}><ChevronLeft />{tr('К проверке')}</button>
                   <button className="primary" onClick={() => {
+                    if (unsaved.current) {
+                      run(tr('Сохраняем'), async () => { clearResults(); next(0) })
+                      return
+                    }
                     clearResults()
                     next(0)
                   }}>{tr('Новый перенос')}<ArrowRight /></button>
@@ -1902,7 +1943,7 @@ function App() {
                         <button onClick={() => setDeleting('')}>{tr('Отмена')}</button>
                         <button className="soft" onClick={() => run(tr('Удаляем запись'), async () => {
                            await api.DeleteLocal(item.ID)
-                           if (item.ID === state?.saved?.ID || item.ID === state?.JobID) clearResults()
+                           if (item.ID === state?.saved?.ID || item.ID === reviewID) clearResults()
                           setLocal(old => old.filter(h => h.ID !== item.ID))
                           setDeleting('')
                         })}>{tr('Удалить с диска')}</button>
@@ -2072,7 +2113,7 @@ function App() {
                               if (!state?.saved) clearResults()
                               setLink('')
                             }
-                            if (kind === 'history') setLocal([])
+                            if (kind === 'history') { setLocal([]); clearResults() }
                             if (kind === 'covers') setCovers({})
                             setUsage(await api.DataUsage(s.ClientID))
                           })}><Trash2 />{kind === 'history' ? tr('Удалить историю') : tr('Подтвердить очистку')}</button>
@@ -2111,7 +2152,7 @@ function App() {
         <div className="overlay">
           <div role="dialog" aria-modal="true" className={busy === searching || dialog === 'paused' ? 'modal searchModal' : 'modal'}>
             {busy === searching || dialog === 'paused' ? (
-              <SearchProgress key={dialog} stats={stats} tracks={selected} wait={spotifyWait}
+              <SearchProgress key={dialog} stop={stop} stats={stats} tracks={selected} wait={spotifyWait}
                 budget={s.Budget} budgetReached={dialog === 'paused' && !!state?.BudgetReached}
                 paused={dialog === 'paused'} resume={start}
                 review={() => { confirm(''); if (!state?.Complete) state?.saved ? navigation(2) : next(1) }} />
@@ -2242,7 +2283,7 @@ function App() {
                   </>
                 )}
                 <p>{message(progress.label)}</p>
-                <button className="soft" onClick={() => api.Cancel()}>
+                <button className="soft" onClick={() => stop().catch(e => warn(String(e)))}>
                   <Pause />
                   {tr('Остановить')}
                 </button>

@@ -67,6 +67,9 @@ export type Result = {
   note?: string
 }
 export type SearchState = {
+  ReviewID?: string
+  Choices?: string[] | null
+  Marks?: ReviewMark[] | null
   JobID?: string
   saved?: Omit<SavedReview, 'Rows' | 'Choices' | 'Duplicates' | 'Marks'>
   Paused?: boolean
@@ -86,11 +89,11 @@ export type UpdateResult =
 interface Backend {
   CheckForUpdates(current: string): Promise<UpdateResult>
   SetLanguage(language: 'ru' | 'en'): Promise<void>
-  Review(src: Source[]): Promise<Result[] | null>
-  FreeSearch(src: Source[]): Promise<Result[]>
+  Review(src: Source[]): Promise<SavedReview | null>
+  FreeSearch(src: Source[]): Promise<SavedReview>
   FindMissing(): Promise<Result[]>
   OpenSearch(index: number, google: boolean): Promise<void>
-  PasteTrack(index: number, link: string): Promise<Candidate>
+  PasteTrack(index: number, link: string, reviewID: string): Promise<Candidate>
   Output(kind: string, choices: string[], duplicates: boolean, marks: ReviewMark[]): Promise<string>
   Settings(): Promise<Settings>
   SaveSettings(s: Settings): Promise<void>
@@ -107,7 +110,7 @@ interface Backend {
   RestoreSession(): Promise<string>
   Disconnect(): Promise<void>
   Cancel(): Promise<void>
-  Search(src: Source[], s: Settings): Promise<SearchState>
+  Search(src: Source[], s: Settings, resume: string): Promise<SearchState>
   OpenTrack(id: string): Promise<void>
   Transfer(ids: string[]): Promise<Transfer>
   History(): Promise<Transfer[] | null>
@@ -117,7 +120,7 @@ interface Backend {
   CanResume(id: string): Promise<boolean>
   CopyLocal(id: string): Promise<number>
   DeleteLocal(id: string): Promise<void>
-  SaveReview(choices: string[], duplicates: boolean, marks: ReviewMark[]): Promise<void>
+  SaveReview(choices: string[], duplicates: boolean, marks: ReviewMark[], reviewID: string): Promise<void>
   Undo(when: string): Promise<void>
 }
 declare global {

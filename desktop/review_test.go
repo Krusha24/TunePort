@@ -14,11 +14,11 @@ func TestReviewOutput(t *testing.T) {
 	first := search.Candidate{Track: spotify.Track{ID: a}}
 	rows := []search.Result{{Status: "auto", Candidates: []search.Candidate{first}}, {Candidates: []search.Candidate{first}}, {Status: "auto", Candidates: []search.Candidate{first}}, {Candidates: []search.Candidate{first}}}
 	app := App{rows: rows}
-	if _, err := app.PasteTrack(0, "https://open.spotify.com/album/"+b); err == nil {
+	if _, err := app.PasteTrack(0, "https://open.spotify.com/album/"+b, app.active); err == nil {
 		t.Fatal("album accepted")
 	}
 	for _, link := range []string{"spotify:track:" + b, "https://open.spotify.com/intl-pt/track/" + b + "?si=abc"} {
-		if _, err := app.PasteTrack(0, link); err != nil {
+		if _, err := app.PasteTrack(0, link, app.active); err != nil {
 			t.Fatal(err)
 		}
 	}

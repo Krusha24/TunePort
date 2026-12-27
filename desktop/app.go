@@ -3,7 +3,7 @@ package main
 import (
 	"bufio"
 	"context"
-	"crypto/sha256"
+	"crypto/rand"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -295,6 +295,7 @@ func (a *App) client(ctx context.Context, budget int, wait bool) (*spotify.Clien
 
 type SearchState struct {
 	JobID                 string
+	Choices, Marks        []string
 	Rows                  []search.Result
 	Complete, Calls, Hits int
 	Notice                string
@@ -359,7 +360,26 @@ func restore(path string, src []search.Source, rows []search.Result) error {
 	return scan.Err()
 }
 
-func (a *App) Search(src []search.Source, s Settings) (SearchState, error) {
+func openCheckpoint(path string) (*os.File, error) {
+	f, err := os.OpenFile(path, os.O_CREATE|os.O_APPEND|os.O_RDWR, 0600)
+	if err != nil {
+		return nil, err
+	}
+	info, err := f.Stat()
+	if err == nil && info.Size() > 0 {
+		var last [1]byte
+		if _, err = f.ReadAt(last[:], info.Size()-1); err == nil && last[0] != '\n' {
+			_, err = f.WriteString("\n")
+		}
+	}
+	if err != nil {
+		f.Close()
+		return nil, err
+	}
+	return f, nil
+}
+
+func (a *App) Search(src []search.Source, s Settings, resume string) (SearchState, error) {
 	var state SearchState
 	if len(src) == 0 {
 		return state, errors.New("Выберите треки для поиска")
@@ -391,15 +411,25 @@ func (a *App) Search(src []search.Source, s Settings) (SearchState, error) {
 			return state, err
 		}
 	}
-	key, _ := json.Marshal([]any{a.account, src, s.Mode, s.Manual, s.Catalogs, sha256.Sum256(data)})
-	id := a.resumeID(src, s, fmt.Sprintf("job-%x", sha256.Sum256(key)))
+	id, err := a.searchID(src, s, resume)
+	if err != nil {
+		return state, err
+	}
+	var decisions edits
+	if resume != "" {
+		if err := a.readLocal(id, ".edits", &decisions); err != nil && !errors.Is(err, os.ErrNotExist) {
+			return state, err
+		}
+	} else if err := writeFile(a.localPath(id, ".edits"), edits{Duplicates: s.KeepDuplicates}); err != nil {
+		return state, err
+	}
 	state.JobID = id
 	path := a.localPath(id, ".jsonl")
 	rows := make([]search.Result, len(src))
 	if err = restore(path, src, rows); err != nil {
 		return state, err
 	}
-	f, err := os.OpenFile(path, os.O_CREATE|os.O_APPEND|os.O_WRONLY, 0600)
+	f, err := openCheckpoint(path)
 	if err != nil {
 		return state, err
 	}
@@ -500,11 +530,26 @@ func (a *App) Search(src []search.Source, s Settings) (SearchState, error) {
 		}
 	}
 	state.Rows = search.SortedResults(rows)
+	view := SavedReview{Rows: state.Rows}
+	view.applyChoices(id, decisions)
+	state.Marks, state.Choices = view.Marks, view.Choices
 	state.Calls, state.Hits = c.Calls, c.Hits
 	a.rows = state.Rows
 	a.active = id
 	a.offline = false
 	return state, nil
+}
+
+func (a *App) searchID(src []search.Source, s Settings, resume string) (string, error) {
+	if resume != "" {
+		if a.resumeID(src, s, "") != resume {
+			return "", errors.New("Обновите результаты поиска")
+		}
+		return resume, nil
+	}
+	var nonce [32]byte
+	rand.Read(nonce[:])
+	return fmt.Sprintf("job-%x", nonce), nil
 }
 
 func (a *App) Export(src []search.Source) (string, error) {

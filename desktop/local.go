@@ -39,7 +39,8 @@ type edits struct {
 	Choices    map[int]string
 	Duplicates bool
 	// Offline review positions never move, even when Kworb adds candidates.
-	Marks []string `json:",omitempty"`
+	Marks    []string       `json:",omitempty"`
+	JobMarks map[int]string `json:",omitempty"`
 }
 
 type SavedReview struct {
@@ -50,6 +51,21 @@ type SavedReview struct {
 	Marks                                []string
 	Duplicates, Resume, Manual, Catalogs bool
 	Mode                                 string
+}
+
+func (e edits) reviewMarks(rows []search.Result) []string {
+	marks := make([]string, len(rows))
+	for i, r := range rows {
+		if i < len(e.Marks) {
+			marks[i] = e.Marks[i]
+		} else if r.Status == "skipped" {
+			marks[i] = "skip"
+		} else if choice, edited := e.Choices[i]; edited && choice == "" {
+			// Old saves wrote an empty choice for every unselected row.
+			marks[i] = "legacy"
+		}
+	}
+	return marks
 }
 
 var localID = regexp.MustCompile(`^(job-[a-f0-9]{64}|(copy|review)-[a-f0-9]{32})$`)
@@ -260,9 +276,12 @@ func (a *App) snapshot(kind string, rows []search.Result, links int, duplicates 
 	return id, a.record(entry, localData{Rows: rows})
 }
 
-func (a *App) SaveReview(choices []string, duplicates bool, marks []string) error {
+func (a *App) SaveReview(choices []string, duplicates bool, marks []string, reviewID string) error {
 	a.work.Lock()
 	defer a.work.Unlock()
+	if reviewID != a.active {
+		return errors.New("Обновите результаты поиска")
+	}
 	if a.active == "" {
 		return nil
 	}
@@ -275,12 +294,17 @@ func (a *App) SaveReview(choices []string, duplicates bool, marks []string) erro
 			return errors.New("Обновите результаты поиска")
 		}
 		e.Marks = marks
+	} else {
+		e.JobMarks = make(map[int]string)
 	}
 	for i, row := range a.rows {
 		if !row.Pending {
 			key := i
 			if strings.HasPrefix(a.active, "job-") {
 				key = row.Source.Order
+				if i < len(marks) {
+					e.JobMarks[key] = marks[i]
+				}
 			}
 			e.Choices[key] = choices[i]
 		}
@@ -307,17 +331,7 @@ func (a *App) saved(id string) (SavedReview, error) {
 	out.Duplicates = e.Duplicates
 	out.Rows = data.Rows
 	if strings.HasPrefix(id, "review-") {
-		out.Marks = make([]string, len(out.Rows))
-		for i, r := range out.Rows {
-			if i < len(e.Marks) {
-				out.Marks[i] = e.Marks[i]
-			} else if r.Status == "skipped" {
-				out.Marks[i] = "skip"
-			} else if choice, edited := e.Choices[i]; edited && choice == "" {
-				// Old saves wrote an empty choice for every unselected row.
-				out.Marks[i] = "legacy"
-			}
-		}
+		out.Marks = e.reviewMarks(out.Rows)
 	}
 	if len(data.Source) > 0 {
 		rows := make([]search.Result, len(data.Source))
@@ -328,11 +342,21 @@ func (a *App) saved(id string) (SavedReview, error) {
 		out.Mode, out.Catalogs, out.Manual = data.Mode, data.Catalogs, data.Manual
 		out.Resume = a.account != "" && a.account == data.Account
 	}
+	out.applyChoices(id, e)
+	return out, nil
+}
+
+func (out *SavedReview) applyChoices(id string, e edits) {
 	for i := range out.Rows {
 		r := &out.Rows[i]
 		key := i
 		if strings.HasPrefix(id, "job-") {
 			key = r.Source.Order
+			mark, known := e.JobMarks[key]
+			if choice, edited := e.Choices[key]; !known && edited && choice == "" {
+				mark = "legacy"
+			}
+			out.Marks = append(out.Marks, mark)
 		}
 		choice, edited := e.Choices[key]
 		if !edited && !r.Pending && (r.Status == "auto" || r.Status == "manual") && len(r.Candidates) > 0 {
@@ -352,7 +376,6 @@ func (a *App) saved(id string) (SavedReview, error) {
 		}
 		out.Choices = append(out.Choices, choice)
 	}
-	return out, nil
 }
 
 func (a *App) CanResume(id string) (bool, error) {

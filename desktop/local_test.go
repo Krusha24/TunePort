@@ -45,10 +45,10 @@ func TestLocalHistoryRestart(t *testing.T) {
 		t.Fatal(view, err)
 	}
 	manual := strings.Repeat("b", 22)
-	if _, err := a.PasteTrack(0, "spotify:track:"+manual); err != nil {
+	if _, err := a.PasteTrack(0, "spotify:track:"+manual, id); err != nil {
 		t.Fatal(err)
 	}
-	if err := a.SaveReview([]string{manual}, true, nil); err != nil {
+	if err := a.SaveReview([]string{manual}, true, nil, id); err != nil {
 		t.Fatal(err)
 	}
 	f, err = os.OpenFile(a.localPath(id, ".jsonl"), os.O_APPEND|os.O_WRONLY, 0600)
@@ -83,6 +83,72 @@ func TestLocalHistoryRestart(t *testing.T) {
 	}
 }
 
+func TestNewSearchAndExplicitResume(t *testing.T) {
+	a := App{dir: t.TempDir(), account: "me"}
+	src := []search.Source{{Order: 3}, {Order: 7}}
+	s := Settings{Mode: "balanced"}
+	id, err := a.searchID(src, s, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err = a.record(LocalEntry{ID: id, Kind: "job"}, localData{Account: a.account, Source: src, Mode: s.Mode}); err != nil {
+		t.Fatal(err)
+	}
+	a.active = id
+	track := strings.Repeat("a", 22)
+	for _, source := range src {
+		a.rows = append(a.rows, search.Result{Source: source, Status: "auto", Candidates: []search.Candidate{{Track: spotify.Track{ID: track}}}})
+	}
+	if err = a.SaveReview([]string{"", ""}, true, []string{"skip", ""}, id); err != nil {
+		t.Fatal(err)
+	}
+	newID, err := a.searchID(src, s, "")
+	if err != nil || newID == id || !localID.MatchString(newID) {
+		t.Fatal(newID, err)
+	}
+	if resumed, err := a.searchID(src, s, id); err != nil || resumed != id {
+		t.Fatal(resumed, err)
+	}
+	a.active = newID
+	if err = a.SaveReview([]string{track, track}, false, nil, id); err == nil {
+		t.Fatal("accepted stale edit")
+	}
+	if _, err = a.searchID(src, s, id); err == nil {
+		t.Fatal("resumed inactive job")
+	}
+	var e edits
+	if err = a.readLocal(id, ".edits", &e); err != nil {
+		t.Fatal(err)
+	}
+	view := SavedReview{Rows: []search.Result{a.rows[1], a.rows[0]}}
+	view.applyChoices(id, e)
+	if strings.Join(view.Choices, "/") != "/" || strings.Join(view.Marks, "/") != "/skip" {
+		t.Fatal(view)
+	}
+}
+
+func TestCheckpointAfterInterruptedLine(t *testing.T) {
+	path := t.TempDir() + "/job.jsonl"
+	if err := os.WriteFile(path, []byte(`{"Index":`), 0600); err != nil {
+		t.Fatal(err)
+	}
+	f, err := openCheckpoint(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	src := []search.Source{{Order: 1}}
+	if err = json.NewEncoder(f).Encode(savedRow{0, search.Result{Source: src[0], Status: "review"}}); err != nil {
+		t.Fatal(err)
+	}
+	if err = f.Close(); err != nil {
+		t.Fatal(err)
+	}
+	rows := make([]search.Result, 1)
+	if err = restore(path, src, rows); err != nil || rows[0].Status != "review" {
+		t.Fatal(rows, err)
+	}
+}
+
 func TestOfflineReviewMarks(t *testing.T) {
 	a := App{dir: t.TempDir()}
 	id := strings.Repeat("x", 22)
@@ -92,7 +158,7 @@ func TestOfflineReviewMarks(t *testing.T) {
 	}
 	// Identical source tracks can have different decisions.
 	choices := []string{"", "", id, id}
-	if err := a.SaveReview(choices, true, []string{"skip", "", "last", ""}); err != nil {
+	if err := a.SaveReview(choices, true, []string{"skip", "", "last", ""}, a.active); err != nil {
 		t.Fatal(err)
 	}
 	restart := App{dir: a.dir}
@@ -106,6 +172,29 @@ func TestOfflineReviewMarks(t *testing.T) {
 	view, err = restart.OpenLocal(a.active)
 	if err != nil || strings.Join(view.Marks, "/") != "legacy///" || view.Choices[2] != id {
 		t.Fatal(view, err)
+	}
+}
+
+func TestImportedSkipSurvivesEnrichment(t *testing.T) {
+	a := App{dir: t.TempDir()}
+	view, err := a.beginReview([]search.Result{{Status: "skipped"}, {Status: "review"}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err = a.preserveMarks(); err != nil {
+		t.Fatal(err)
+	}
+	for i := range a.rows {
+		a.rows[i].Status = "review"
+		a.rows[i].Candidates = []search.Candidate{{Origin: "Kworb"}}
+	}
+	if err = a.record(LocalEntry{ID: view.ID, Kind: "review"}, localData{Rows: a.rows}); err != nil {
+		t.Fatal(err)
+	}
+	restart := App{dir: a.dir}
+	got, err := restart.OpenLocal(view.ID)
+	if err != nil || strings.Join(got.Marks, "/") != "skip/" {
+		t.Fatal(got, err)
 	}
 }
 
