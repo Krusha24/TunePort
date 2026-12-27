@@ -29,6 +29,7 @@ export function tr(key: keyof typeof english, ...params: unknown[]): string {
 
 // Only translate application messages, never catalog or account fields.
 const backend: Record<string, string> = {
+  'Откройте «История → Spotify» и сверьте незавершённый перенос.': 'Open History → Spotify and check the unfinished transfer against Spotify.',
   'Бюджет: от 2 до 20 000 запросов': 'Set a limit of 2 to 20,000 requests.',
   'Неизвестный режим': 'Unknown search mode.',
   'Дождитесь завершения текущей операции': 'Wait for the current operation to finish.',

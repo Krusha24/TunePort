@@ -44,9 +44,13 @@ func main() {
 		SingleInstanceLock: &options.SingleInstanceLock{UniqueId: "77c39a71-7167-4b84-91b6-fc9bce1d5f58"},
 		AssetServer:        &assetserver.Options{Assets: web, Handler: newCoverServer(db)},
 		OnStartup:          func(ctx context.Context) { app.ctx = ctx },
-		OnShutdown:         func(context.Context) { app.Cancel() },
-		Bind:               []interface{}{app},
-		Windows:            &windows.Options{WindowClassName: "TunePortMainWindow"},
+		OnShutdown: func(context.Context) {
+			app.Cancel()
+			app.work.Lock()
+			app.work.Unlock()
+		},
+		Bind:    []interface{}{app},
+		Windows: &windows.Options{WindowClassName: "TunePortMainWindow"},
 	}
 	configureWindows(opts, filepath.Join(dir, "window.json"))
 	err = wails.Run(opts)

@@ -1,4 +1,12 @@
 export const english = {
+  "Доступно для отката: {0}": "Available to undo: {0}",
+  "Заменено более поздним переносом: {0}": "Superseded by a later transfer: {0}",
+  "Откат не подтверждён: {0}": "Unconfirmed removals: {0}",
+  "Добавление не подтверждено: {0}": "Unconfirmed additions: {0}",
+  "В Spotify, без автоматического отката: {0}": "In Spotify, excluded from undo: {0}",
+  "Кто добавил эти записи, неизвестно. Проверьте их в Spotify.": "It is unclear who added these tracks. Check them in Spotify.",
+  "Сверяем с Spotify": "Checking Spotify library",
+  "Сверить с Spotify": "Check against Spotify",
   "Массовый выбор": "Bulk selection",
   "Где выбрать": "Apply to",
   "По фильтру · все страницы": "Filtered list · all pages",

@@ -31,7 +31,10 @@ export type DataUsage = {
   Decisions: number
   SearchAfter: string
 }
-export type Transfer = { When: string; Added: string[] | null; Existing: number; Removed: number }
+export type Transfer = {
+  When: string; Added: string[] | null; Existing: number; Removed: number
+  Superseded?: number; Pending?: string[]; Removing?: boolean; Unverified?: string[]
+}
 export type LocalEntry = {
   ID: string; Kind: 'job' | 'copy' | 'review'; When: string; Title: string
   Total: number; Complete: number; Links: number
@@ -108,6 +111,7 @@ interface Backend {
   OpenTrack(id: string): Promise<void>
   Transfer(ids: string[]): Promise<Transfer>
   History(): Promise<Transfer[] | null>
+  Reconcile(when: string): Promise<Transfer[]>
   LocalHistory(): Promise<LocalEntry[] | null>
   OpenLocal(id: string): Promise<SavedReview>
   CanResume(id: string): Promise<boolean>

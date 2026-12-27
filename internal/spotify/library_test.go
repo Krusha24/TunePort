@@ -26,7 +26,12 @@ func TestSaveOnlyNewAndUndo(t *testing.T) {
 	})}
 	c := Client{http: h}
 	var added []string
-	err := c.SaveNew(context.Background(), []string{first, existing, last, first}, func(ids []string, old int) error {
+	err := c.SaveNew(context.Background(), []string{first, existing, last, first}, func(ids []string) error {
+		if len(calls) != 1 || strings.Join(ids, ",") != last+","+first {
+			t.Fatal("incorrect write intent", calls, ids)
+		}
+		return nil
+	}, func(ids []string, old int) error {
 		if old != 1 {
 			t.Fatal(old)
 		}
@@ -52,7 +57,10 @@ func TestUnknownLibraryStateDoesNotWrite(t *testing.T) {
 			}
 			return response(200, body), nil
 		})}}
-		err := c.SaveNew(context.Background(), []string{strings.Repeat("a", 22)}, func(ids []string, old int) error {
+		err := c.SaveNew(context.Background(), []string{strings.Repeat("a", 22)}, func([]string) error {
+			t.Fatal("unexpected intent")
+			return nil
+		}, func(ids []string, old int) error {
 			if len(ids) > 0 || old != 1 {
 				t.Fatal("existing track recorded for rollback")
 			}

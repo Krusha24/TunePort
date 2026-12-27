@@ -16,6 +16,50 @@ type Transfer struct {
 	When              string
 	Added             []string
 	Existing, Removed int
+	Superseded        int
+	Pending           []string `json:",omitempty"`
+	Removing          bool     `json:",omitempty"`
+	Unverified        []string `json:",omitempty"`
+}
+
+var errPending = errors.New("Откройте «История → Spotify» и сверьте незавершённый перенос.")
+
+// History is newest first. Also migrate old journals where the same ID could
+// belong to multiple operations. Persist this before undoing the newer one.
+func protectNewer(items []Transfer) {
+	seen := map[string]bool{}
+	for i := range items {
+		t := &items[i]
+		keep := t.Added[:0]
+		for _, id := range t.Added {
+			if seen[id] {
+				t.Superseded++
+				continue
+			}
+			seen[id] = true
+			keep = append(keep, id)
+		}
+		t.Added = keep
+		for _, id := range t.Pending {
+			seen[id] = true
+		}
+		for _, id := range t.Unverified {
+			seen[id] = true
+		}
+	}
+}
+
+func (a *App) writableHistory() ([]Transfer, error) {
+	items, err := a.history()
+	if err != nil {
+		return nil, err
+	}
+	for _, t := range items {
+		if len(t.Pending) > 0 {
+			return nil, errPending
+		}
+	}
+	return items, nil
 }
 
 func (a *App) historyPath() string { return filepath.Join(a.dir, "history-"+a.account+".json") }
@@ -30,6 +74,7 @@ func (a *App) history() ([]Transfer, error) {
 		return nil, err
 	}
 	err = json.Unmarshal(b, &items)
+	protectNewer(items)
 	return items, err
 }
 
@@ -90,7 +135,7 @@ func (a *App) Transfer(choices []string) (Transfer, error) {
 	if err != nil {
 		return op, err
 	}
-	items, err := a.history()
+	items, err := a.writableHistory()
 	if err != nil {
 		return op, err
 	}
@@ -103,10 +148,11 @@ func (a *App) Transfer(choices []string) (Transfer, error) {
 	}
 	op.When = time.Now().Format(time.RFC3339Nano)
 	items = append([]Transfer{op}, items...)
-	if err = writeFile(a.historyPath(), items); err != nil {
-		return op, err
-	}
-	err = c.SaveNew(ctx, ids, func(fresh []string, existing int) error {
+	err = c.SaveNew(ctx, ids, func(fresh []string) error {
+		items[0].Pending = fresh
+		protectNewer(items)
+		return writeFile(a.historyPath(), items)
+	}, func(fresh []string, existing int) error {
 		op.Added = append(op.Added, fresh...)
 		op.Existing += existing
 		items[0] = op
@@ -116,6 +162,11 @@ func (a *App) Transfer(choices []string) (Transfer, error) {
 		runtime.EventsEmit(a.ctx, "progress", len(op.Added)+op.Existing, 0, "Сохраняем в Spotify")
 		return nil
 	})
+	if err != nil {
+		if disk, readErr := a.history(); readErr != nil || len(disk) > 0 && len(disk[0].Pending) > 0 {
+			return op, errPending
+		}
+	}
 	return op, err
 }
 
@@ -129,7 +180,7 @@ func (a *App) Undo(when string) error {
 	if err != nil {
 		return err
 	}
-	items, err := a.history()
+	items, err := a.writableHistory()
 	if err != nil {
 		return err
 	}
@@ -139,17 +190,66 @@ func (a *App) Undo(when string) error {
 			continue
 		}
 		for len(t.Added) > 0 {
-			n := min(40, len(t.Added))
-			if err := c.RemoveBatch(ctx, t.Added[:n]); err != nil {
+			if err := ctx.Err(); err != nil {
 				return err
 			}
+			n := min(40, len(t.Added))
+			t.Pending, t.Removing = t.Added[:n], true
 			t.Added = t.Added[n:]
+			if err := writeFile(a.historyPath(), items); err != nil {
+				return err
+			}
+			if err := c.RemoveBatch(ctx, t.Pending); err != nil {
+				return errPending
+			}
+			t.Pending, t.Removing = nil, false
 			t.Removed += n
 			if err = writeFile(a.historyPath(), items); err != nil {
-				return err
+				return errPending
 			}
 		}
 		return nil
 	}
 	return errors.New("Нет такого переноса для подключённого аккаунта")
+}
+
+// A GET proves current membership, not who added a track. Never give Undo
+// ownership of an ambiguous like or automatically repeat an uncertain DELETE.
+func (a *App) Reconcile(when string) ([]Transfer, error) {
+	ctx, end, err := a.begin()
+	if err != nil {
+		return nil, err
+	}
+	defer end()
+	c, err := a.client(ctx, 1, false)
+	if err != nil {
+		return nil, err
+	}
+	items, err := a.history()
+	if err != nil {
+		return nil, err
+	}
+	for i := range items {
+		t := &items[i]
+		if t.When != when || len(t.Pending) == 0 {
+			continue
+		}
+		found, err := c.ContainsBatch(ctx, t.Pending)
+		if err != nil {
+			return nil, err
+		}
+		for j, present := range found {
+			if present {
+				t.Unverified = append(t.Unverified, t.Pending[j])
+			} else if t.Removing {
+				t.Removed++
+			}
+		}
+		t.Pending, t.Removing = nil, false
+		if err := writeFile(a.historyPath(), items); err != nil {
+			return nil, err
+		}
+		break
+	}
+	return items, nil
 }

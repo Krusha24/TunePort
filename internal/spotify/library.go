@@ -63,9 +63,13 @@ func (c *Client) library(ctx context.Context, method string, ids []string) ([]bo
 	return found, nil
 }
 
-// SaveNew reports only the successfully written IDs, in case a later
-// batch fails. Process oldest first because Spotify prepends new likes.
-func (c *Client) SaveNew(ctx context.Context, ids []string, commit func([]string, int) error) error {
+func (c *Client) ContainsBatch(ctx context.Context, ids []string) ([]bool, error) {
+	return c.library(ctx, "GET", ids)
+}
+
+// Persist the intent before each PUT. A lost response must not be interpreted
+// as evidence that Spotify rejected the batch.
+func (c *Client) SaveNew(ctx context.Context, ids []string, prepare func([]string) error, commit func([]string, int) error) error {
 	seen := map[string]bool{}
 	var unique []string
 	for _, id := range ids {
@@ -91,6 +95,12 @@ func (c *Client) SaveNew(ctx context.Context, ids []string, commit func([]string
 			}
 		}
 		if len(fresh) > 0 {
+			if err := ctx.Err(); err != nil {
+				return err
+			}
+			if err := prepare(fresh); err != nil {
+				return err
+			}
 			if _, err = c.library(ctx, "PUT", fresh); err != nil {
 				return err
 			}

@@ -598,7 +598,8 @@ function App() {
       return !needle || `${item.Title} ${historyDate(item.When)}`.toLowerCase().includes(needle)
     })
   }, [local, historyQuery, historyKind, languageChoice])
-  const transfers = undoOnly ? history.filter(h => h.Added?.length) : history
+  const pendingWrite = history.some(h => h.Pending?.length)
+  const transfers = undoOnly ? history.filter(h => h.Added?.length || h.Pending?.length) : history
   const [copiedEntry, setCopiedEntry] = useState('')
   useEffect(() => {
     if (!copiedEntry) return
@@ -1945,11 +1946,25 @@ function App() {
                     <div className="name">
                       <strong>{historyDate(h.When)}</strong>
                       <small>
-                        {tr('Добавлено:')} {number((h.Added?.length || 0) + h.Removed)} {tr('· Уже были:')} {number(h.Existing)}
+                        {tr('Доступно для отката: {0}', number(h.Added?.length || 0))} {tr('· Уже были:')} {number(h.Existing)}
                         {h.Removed > 0 && tr(' · Отменено: {0}', number(h.Removed))}
                       </small>
+                      {!!h.Superseded && <small>{tr('Заменено более поздним переносом: {0}', number(h.Superseded))}</small>}
+                      {!!h.Pending?.length && <small className="outstanding">{h.Removing ?
+                        tr('Откат не подтверждён: {0}', number(h.Pending.length)) :
+                        tr('Добавление не подтверждено: {0}', number(h.Pending.length))}</small>}
+                      {!!h.Unverified?.length && <details>
+                        <summary>{tr('В Spotify, без автоматического отката: {0}', number(h.Unverified.length))}</summary>
+                        <p>{tr('Кто добавил эти записи, неизвестно. Проверьте их в Spotify.')}</p>
+                        {h.Unverified.map((id, i) => <button key={id} onClick={() => api.OpenTrack(id)}>
+                          {tr('Открыть в Spotify')} · {i + 1} <ExternalLink />
+                        </button>)}
+                      </details>}
                     </div>
-                    {!!h.Added?.length && (
+                    {!!h.Pending?.length && <button className="soft" onClick={() => run(tr('Сверяем с Spotify'), async () => {
+                      setHistory(await api.Reconcile(h.When))
+                    })}>{tr('Сверить с Spotify')}</button>}
+                    {!pendingWrite && !!h.Added?.length && (
                       <button className="soft" onClick={() => confirm(h.When)}>
                         <RotateCcw />
                         {tr('Откатить ·')} {number(h.Added.length)}
