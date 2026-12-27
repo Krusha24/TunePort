@@ -4,6 +4,13 @@ TunePort помогает перенести плейлисты и любимы�
 в Spotify на Windows. Загрузите публичный плейлист или архив Яндекс ID,
 проверьте найденные версии и скопируйте ссылки в плейлист Spotify.
 
+**0.9.0-rc.1 · Кандидат в публичную бету.** [Что изменилось](CHANGELOG.md)
+
+Для первого переноса попробуйте небольшой публичный плейлист. Выберите
+**Найти ссылки**, проверьте варианты и подтвердите подходящие записи.
+Скопируйте ссылки и вставьте их в новый плейлист Spotify для Windows
+с помощью **Ctrl+V**. Для этого способа не нужен Client ID.
+
 © 2026 [Krusha24](https://github.com/Krusha24). Код TunePort распространяется
 по [GNU GPL версии 3](LICENSE) (`GPL-3.0-only`), без гарантий. При распространении
 изменённой версии действуют те же условия GPL; при передаче исполняемых файлов
@@ -340,7 +347,8 @@ node scripts/notices.mjs
 npm run build --prefix desktop/frontend
 # Значок и сведения о версии для Windows x64
 $version = (Get-Content desktop/frontend/package.json -Raw | ConvertFrom-Json).version
-go run github.com/tc-hib/go-winres@v0.3.3 make --in desktop/winres.json --arch amd64 --out desktop/icon --product-version $version --file-version "$version.0"
+$fileVersion = & .\scripts\windows-version.ps1 -Version $version
+go run github.com/tc-hib/go-winres@v0.3.3 make --in desktop/winres.json --arch amd64 --out desktop/icon --product-version $version --file-version $fileVersion
 go build -trimpath -tags desktop,production -ldflags "-H windowsgui -s -w" -o dist/wails/TunePort.exe ./desktop
 ```
 
@@ -361,6 +369,9 @@ go build -trimpath -tags desktop,production -ldflags "-H windowsgui -s -w" -o di
 в `dist\<версия>`. Добавьте `-IncludeSource`,
 чтобы упаковать исходники текущего коммита и сверить состав архива с Git.
 К релизу прикладывайте архив исходников вместе с исполняемыми файлами.
+Версия `X.Y.Z-rc.N` получает номер файла `X.Y.Z.N` (N от 1 до 65534),
+а `X.Y.Z` — `X.Y.Z.65535`. Это позволяет установить итоговую сборку поверх
+кандидата и защищает от обратного перехода.
 
 ### Сборка через GitHub Actions
 
@@ -372,7 +383,7 @@ go build -trimpath -tags desktop,production -ldflags "-H windowsgui -s -w" -o di
 Для повторной проверки распакованного комплекта укажите папку и версию:
 
 ```powershell
-.\scripts\verify-windows.ps1 -Directory .\dist\0.8.7 -Version 0.8.7 -IncludeSource
+.\scripts\verify-windows.ps1 -Directory .\dist\0.9.0-rc.1 -Version '0.9.0-rc.1' -IncludeSource
 ```
 
 Скрипт сверяет SHA-256 четырёх файлов, состав portable-архива и совпадение
