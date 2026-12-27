@@ -27,6 +27,7 @@ export type DataUsage = {
   Cached: number
   CacheBytes: number
   Entries: number
+  Unindexed: number
   HistoryBytes: number
   Decisions: number
   SearchAfter: string
@@ -103,6 +104,8 @@ interface Backend {
   ImportArchive(password: string, keepRepeats: boolean): Promise<Collection | null>
   LoadCollection(): Promise<Collection | null>
   SaveSelection(id: string, sequence: number, orders: number[]): Promise<void>
+  SaveExclusions(id: string, sequence: number, orders: number[]): Promise<void>
+  HasSavedLogin(): Promise<boolean>
   CoverURIs(ids: string[]): Promise<Record<string, string>>
   Export(rows: Source[]): Promise<string>
   ExportFree(mode: string, rows: Source[], choices: string[]): Promise<string>

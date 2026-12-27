@@ -727,7 +727,7 @@ footer {
 }
 .primary {
   color: white;
-  background: var(--purple);
+  background: #794ed2;
   padding: 0 21px;
   height: 44px;
   font-size: 14px;
@@ -735,7 +735,7 @@ footer {
   gap: 12px;
 }
 .primary:hover:enabled {
-  background: #9c74ee;
+  background: #8357d7;
   color: white;
 }
 footer > .soft, .modal .row > .soft {
@@ -762,12 +762,12 @@ footer > .soft, .modal .row > .soft {
   margin-block: clamp(20px, 5vh, 60px);
 }
 .home .firstImport .soft:enabled {
-  background: var(--purple);
+  background: #794ed2;
   border-color: transparent;
   color: white;
 }
 .home .firstImport .soft:hover:enabled {
-  background: #9c74ee;
+  background: #8357d7;
 }
 .home form, .home .file {
   margin-bottom: 5px;
@@ -1346,6 +1346,22 @@ select {
 }
 .alert button {
   margin-left: auto;
+}
+.operationError {
+  position: fixed;
+  top: 42px;
+  right: 20px;
+  z-index: 5;
+  max-width: min(510px, 85vw);
+  max-height: 32vh;
+  overflow: auto;
+  background: #332b26;
+  border: 1px solid #6b5340;
+}
+.historyPager {
+  justify-content: center;
+  gap: 12px;
+  margin: 12px 0;
 }
 .savedFile {
   position: fixed;

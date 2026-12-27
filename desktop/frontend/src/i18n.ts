@@ -29,6 +29,7 @@ export function tr(key: keyof typeof english, ...params: unknown[]): string {
 
 // Only translate application messages, never catalog or account fields.
 const backend: Record<string, string> = {
+  'Проверьте Client ID Spotify: нужны 32 символа, цифры и буквы A–F.': 'Check your Spotify Client ID. Use 32 characters: digits and letters A–F.',
   'Яндекс вернул неполные данные. Повторите попытку позже.': 'Yandex returned incomplete data. Try again later.',
   'Размер одной записи превышает 4 МиБ': 'One entry exceeds 4 MiB.',
   'Лимит запуска исчерпан. Продолжите поиск после снятия ограничения Spotify.': 'Request budget exhausted. Resume once Spotify allows requests again.',

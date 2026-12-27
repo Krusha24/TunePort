@@ -432,7 +432,7 @@ function Comparison({ result, chosen, decide, close }: {
   )
 }
 
-function WindowBar({ close }: { close: () => void }) {
+function WindowBar({ close, blocked }: { close: () => void; blocked: boolean }) {
   const [maximized, setMaximized] = useState(false)
   useEffect(() => {
     const update = () => window.runtime?.WindowIsMaximised?.().then(setMaximized)
@@ -441,7 +441,7 @@ function WindowBar({ close }: { close: () => void }) {
     return () => window.removeEventListener('resize', update)
   }, [])
   return (
-    <div className="windowBar">
+    <div className="windowBar" inert={blocked}>
       <button title={tr('Свернуть окно')} onClick={() => window.runtime.WindowMinimise()}>
         <Minus />
       </button>
@@ -565,6 +565,7 @@ function App() {
   const [account, login] = useState(''),
     [source, setSource] = useState<Source[]>([])
   const [restoreError, setRestoreError] = useState('')
+  const [storedLogin,setStoredLogin] = useState(false)
   const [restoring, setRestoring] = useState(true)
   const [loadingCollection, setLoadingCollection] = useState(true)
   const [previousPick, setPreviousPick] = useState<Set<number> | null>(null)
@@ -599,17 +600,29 @@ function App() {
   const [historyKind, setHistoryKind] = useState('all')
   const [undoOnly, setUndoOnly] = useState(false)
   const [historyLoading, setHistoryLoading] = useState(false)
+  const [historyOffset,setHistoryOffset] = useState(0)
+  const historySize = 60
+  const dateLabels = useMemo(() => {
+    const format = new Intl.DateTimeFormat(locale, {dateStyle:'short',timeStyle:'medium'})
+    return new Map(local.map(item => {
+      const date = new Date(item.When)
+      return [item.ID, isNaN(date.getTime()) ? item.When : format.format(date)]
+    }))
+  }, [local,languageChoice])
   const localMatches = useMemo(() => {
     const needle = historyQuery.toLowerCase().trim()
     return local.filter(item => {
       if (historyKind === 'partial' ? !unfinished(item) :
         historyKind === 'complete' ? item.Kind !== 'job' || unfinished(item) :
         historyKind !== 'all' && item.Kind !== historyKind) return false
-      return !needle || `${item.Title} ${historyDate(item.When)}`.toLowerCase().includes(needle)
+      return !needle || `${item.Title} ${dateLabels.get(item.ID)}`.toLowerCase().includes(needle)
     })
-  }, [local, historyQuery, historyKind, languageChoice])
+  }, [local, historyQuery, historyKind, dateLabels])
   const pendingWrite = history.some(h => h.Pending?.length)
   const transfers = undoOnly ? history.filter(h => h.Added?.length || h.Pending?.length) : history
+  const historyCount = spotifyHistory ? transfers.length : localMatches.length
+  const historyStart = Math.min(historyOffset, Math.max(0, Math.floor((historyCount-1)/historySize)*historySize))
+  useLayoutEffect(() => setHistoryOffset(0), [historyQuery,historyKind,spotifyHistory,undoOnly,page])
   const [copiedEntry, setCopiedEntry] = useState('')
   useEffect(() => {
     if (!copiedEntry) return
@@ -618,6 +631,13 @@ function App() {
   }, [copiedEntry])
   const [deleting, setDeleting] = useState('')
   const [settingsTab, setSettingsTab] = useState(0)
+  useEffect(() => {
+    if (page !== 3 || settingsTab !== 0 || account || restoring) return
+    let active = true
+    api.HasSavedLogin().then(value => {if (active) setStoredLogin(value)})
+      .catch(e => {if (active) warn(String(e))})
+    return () => {active = false}
+  },[page, settingsTab,account,restoring,busy])
   const [usage, setUsage] = useState<DataUsage | null>(null)
   const [purge, setPurge] = useState<DataKind | null>(null)
   const [savedSettings, setSavedSettings] = useState(false)
@@ -633,9 +653,37 @@ function App() {
   }
   const [savedValues, setSavedValues] = useState(defaults)
   const changed = (Object.keys(defaults) as (keyof Settings)[]).some(key => s[key] !== savedValues[key])
+  const invalidClient = !!s.ClientID && !/^[0-9a-f]{32}$/i.test(s.ClientID)
   const [dialog, setDialog] = useState(''),
     [reviewFilter, setReviewFilter] = useState('all')
   const opener = useRef<HTMLElement | null>(null)
+  const modal = useRef<HTMLDivElement>(null)
+  const scroll = useRef<HTMLDivElement>(null)
+  useLayoutEffect(() => {
+    const root = modal.current
+    if (!root) return
+    const heading = root.querySelector('h2')
+    if (heading) {
+      heading.id = 'dialog-title'
+      root.setAttribute('aria-labelledby',heading.id)
+    }
+    const controls = () => [...root.querySelectorAll<HTMLElement>('button:enabled,input:enabled,a[href],select:enabled,textarea:enabled,[tabindex="0"]')]
+      .filter(el => el.tabIndex >= 0 && el.getClientRects().length > 0)
+    if (!root.contains(document.activeElement)) (controls()[0] || root).focus({preventScroll:true})
+    const cycle = (event: KeyboardEvent) => {
+      if (event.key !== 'Tab') return
+      const items = controls()
+      const index = items.indexOf(document.activeElement as HTMLElement)
+      if (index < 0 || (event.shiftKey ? index === 0 : index === items.length-1)) {
+        event.preventDefault()
+        const target = event.shiftKey ? items[items.length-1] : items[0]
+        const nextControl = target || root
+        nextControl.focus()
+      }
+    }
+    document.addEventListener('keydown',cycle)
+    return () => document.removeEventListener('keydown',cycle)
+  },[dialog,busy])
   function confirm(name: string) {
     if (name && !dialog) opener.current = document.activeElement as HTMLElement | null
     setDialog(name)
@@ -844,12 +892,18 @@ function App() {
   }
   const disconnect = () => run(tr('Отключаем Spotify'), async () => {
     await api.Disconnect()
+    setStoredLogin(false)
     login('')
     setRestoreError('')
     setHistory([])
     clearResults()
   })
   const connect = () => {
+    if (invalidClient) {
+      go(3)
+      document.getElementById('client')?.focus()
+      return
+    }
     if (!validBudget(s.Budget)) {
       go(3)
       setSettingsTab(1)
@@ -878,17 +932,27 @@ function App() {
     })
   }
   const reviewing = page === 0 && step === 2
-  const selected = useMemo(() => (reviewing && state?.saved?.Source) || source.filter(t => picked.has(t.order)), [reviewing, state?.saved?.Source, source, picked])
-  const primaryQueries = useMemo(() => {
-    if (reviewing) return 0
+  const selected = () => (reviewing && state?.saved?.Source) || source.filter(t => picked.has(t.order))
+  const selectedCount = reviewing && state?.saved?.Source ? state.saved.Source.length : picked.size
+  const progressTracks = useMemo(() => busy === searching || dialog === 'paused' ? selected() : [],
+    [busy, dialog, reviewing, state?.saved?.Source, source, picked])
+  const queryKeys = useMemo(() => {
+    if (!account) return []
     const clean = (value: string) => (value || '').replace(/["\s]+/g, ' ').trim()
-    const queries = new Set<string>()
-    for (const track of selected) {
+    return source.map(track => {
       const title = clean(track.title), artist = clean(track.artist)
-      if (title && artist) queries.add(`${title} ${artist}`)
+      return title && artist ? `${title} ${artist}` : ''
+    })
+  }, [source,account])
+  const primaryQueries = useMemo(() => {
+    if (!account || !(page === 1 || page === 0 && step === 1)) return 0
+    const queries = new Set<string>()
+    for (const order of picked) {
+      const key = queryKeys[order-1]
+      if (key) queries.add(key)
     }
     return queries.size
-  }, [selected, reviewing])
+  }, [queryKeys,picked,account,page,step])
   const results = state?.Rows ?? []
   const reviewID = state?.ReviewID || state?.JobID || (state?.saved?.ID.startsWith('copy-') ? '' : state?.saved?.ID) || ''
   const freeResults = useMemo(() => results.some(r => r.chartsChecked || r.note?.includes('ListenBrainz') ||
@@ -916,7 +980,7 @@ function App() {
   const accepted = choices.filter(Boolean)
   const chosen = new Set(accepted).size
   const totalLinks = duplicates ? accepted.length : chosen
-  const pending = state ? Math.max(0, (state.offline && !state.saved?.Source ? results.length : selected.length) - state.Complete) : 0
+  const pending = state ? Math.max(0, (state.offline && !state.saved?.Source ? results.length : selectedCount) - state.Complete) : 0
   const totalPositions = (state?.Complete ?? 0) + pending
   const autoPicked = summary ? results.filter((r, i) =>
     r.status === 'auto' && !!choices[i] && r.candidates?.[0]?.track.id === choices[i]).length : 0
@@ -952,7 +1016,7 @@ function App() {
   )
   function review(file: boolean, free = false) {
     run(free ? tr('Ищем ссылки без входа') : tr('Открываем список'), async () => {
-      const view = free ? await api.FreeSearch(selected) : await api.Review(file ? [] : selected)
+      const view = free ? await api.FreeSearch(selected()) : await api.Review(file ? [] : selected())
       const rows = view?.Rows
       if (!view || !rows?.length) return
       setMarks(rows.map(r => r.status === 'skipped' ? 'skip' : ''))
@@ -1060,7 +1124,7 @@ function App() {
     run(tr('Готовим отчёт для браузера'), async () => {
       setExportPath('')
       setExportPath(
-        await api.ExportFree(mode, mode === 'source' ? selected : [], mode === 'results' ? choices : []),
+        await api.ExportFree(mode, mode === 'source' ? selected() : [], mode === 'results' ? choices : []),
       )
     })
   function start() {
@@ -1082,7 +1146,7 @@ function App() {
         }
         if (signal.aborted) throw 'context canceled'
         const resume = reviewing && (state?.JobID || (saved?.Resume && saved.ID)) || ''
-        const result = await api.Search(selected, searchSettings, resume)
+        const result = await api.Search(selected(), searchSettings, resume)
         choose(result.Choices || [])
         setMarks(result.Marks || [])
         if (!resume) setDuplicates(!!s.KeepDuplicates)
@@ -1102,7 +1166,7 @@ function App() {
           confirm('paused')
         }
       },
-      selected.length,
+      selectedCount,
     )
   }
   function navigation(n: number) {
@@ -1139,7 +1203,11 @@ function App() {
     revision.current++
     setPreviousPick(undo ? null : picked)
     pick(ids)
-    api.SaveSelection(libraryID.current, ++pickSequence.current, [...ids]).catch(e => warn(tr('Не удалось сохранить выделение: {0}', message(String(e)))))
+    const sequence = ++pickSequence.current
+    const save = source.length > 1000 && ids.size > source.length/2
+      ? api.SaveExclusions(libraryID.current, sequence, source.filter(t => !ids.has(t.order)).map(t => t.order))
+      : api.SaveSelection(libraryID.current, sequence, [...ids])
+    save.catch(e => warn(tr('Не удалось сохранить выделение: {0}', message(String(e)))))
     setState(null)
     setMarks([])
     finish(null)
@@ -1164,6 +1232,17 @@ function App() {
     window.addEventListener('keydown', focusSearch)
     return () => window.removeEventListener('keydown', focusSearch)
   }, [showingList, page, busy, dialog])
+  const sortedLibrary = useMemo(() => {
+    if (!inLibrary) return []
+    const rows = source.map((t,i) => ({t,i}))
+    if (sort !== 'order') rows.sort(({t:a},{t:b}) => {
+      if (sort === 'duration') return (a.durationMs || Infinity) - (b.durationMs || Infinity)
+      const key = sort === 'artist' || sort === 'album' ? sort : 'title'
+      return collator.compare(a[key],b[key])
+    })
+    return rows
+  },[source,sort,languageChoice,inLibrary])
+  const scopePick = scope === 'selected' || scope === 'excluded' ? picked : null
   const matchingRows = useMemo(() => {
     if (!showingList) return []
     const needle = query.trim().toLowerCase()
@@ -1173,18 +1252,11 @@ function App() {
           .map((r, i) => ({ t: r.source, i }))
           .filter(({ t, i }) => matches(t) && (provider === 'all' ||
             results[i].candidates?.some(c => c.origin === provider)))
-      : source.map((t, i) => ({ t, i })).filter(({ t }) =>
+      : sortedLibrary.filter(({ t }) =>
           matches(t) && (scope === 'all' || (scope === 'unavailable'
-            ? unavailable(t) : picked.has(t.order) === (scope === 'selected'))))
-    if (!checking && sort !== 'order') {
-      filtered.sort(({ t: a }, { t: b }) => {
-        if (sort === 'duration') return (a.durationMs || Infinity) - (b.durationMs || Infinity)
-        const key = sort === 'artist' || sort === 'album' ? sort : 'title'
-        return collator.compare(a[key], b[key])
-      })
-    }
+            ? unavailable(t) : scopePick?.has(t.order) === (scope === 'selected'))))
     return filtered
-  }, [showingList, checking, state?.Rows, source, query, scope, picked, sort, provider, languageChoice])
+  }, [showingList, checking, state?.Rows, sortedLibrary, query, scope, scopePick, provider])
   const visible = useMemo(() => !checking || reviewFilter === 'all' ? matchingRows :
     matchingRows.filter(({i}) => {
       if (reviewFilter === 'found') return categories[i] === 'chosen' || categories[i] === 'undecided'
@@ -1195,6 +1267,16 @@ function App() {
   const outsideFilter = checking ? accepted.length - visible.filter(({i}) => choices[i]).length : 0
   const startAt = Math.min(offset, Math.max(0, Math.floor((visible.length - 1) / 40) * 40))
   const pageRows = checking ? visible.slice(startAt, startAt + 40) : []
+  function changePage(start:number,history=false) {
+    if (history) {setDeleting(''); setHistoryOffset(start)}
+    else {revision.current++; setEdit(-1); paginate(start)}
+    if (scroll.current) scroll.current.scrollTop = 0
+  }
+  const historyPager = historyCount > historySize && <div className="row historyPager">
+    <button aria-label={tr('Назад по списку')} disabled={!historyStart} onClick={() => changePage(historyStart-historySize,true)}>←</button>
+    <small>{number(historyStart+1)}–{number(Math.min(historyStart+historySize,historyCount))} {tr('из')} {number(historyCount)}</small>
+    <button aria-label={tr('Вперёд по списку')} disabled={historyStart+historySize>=historyCount} onClick={() => changePage(historyStart+historySize,true)}>→</button>
+  </div>
   const [covers, setCovers] = useState<Record<string, string>>({})
   useCoverLookup(pageRows, covers, setCovers)
   const all = visible.length > 0 && visible.every(({ t }) => picked.has(t.order))
@@ -1300,13 +1382,13 @@ function App() {
           {visible.length ? startAt + 1 : 0}–{Math.min(visible.length, startAt + 40)} {tr('из')}{' '}
           {number(visible.length)}
         </small>
-        <button aria-label={tr('Назад по списку')} disabled={!startAt} onClick={() => paginate(startAt - 40)}>
+        <button aria-label={tr('Назад по списку')} disabled={!startAt} onClick={() => changePage(startAt - 40)}>
           <ChevronLeft />
         </button>
         <button
           aria-label={tr('Вперёд по списку')}
           disabled={startAt + 40 >= visible.length}
-          onClick={() => paginate(startAt + 40)}
+          onClick={() => changePage(startAt + 40)}
         >
           <ChevronRight />
         </button>
@@ -1330,7 +1412,13 @@ function App() {
           setEdit(edit === i ? -1 : i)
         }
         return (
-          <div key={i} className="result">
+          <div key={i} className="result" onKeyDown={event => {
+            if (event.key === 'Escape' && edit === i) {
+              revision.current++
+              setEdit(-1)
+              event.currentTarget.querySelector<HTMLButtonElement>('.track button[aria-expanded="true"]')?.focus()
+            }
+          }}>
             <div className="row track">
               <TrackInfo t={t} covers={covers} />
               <small>{duration(t.durationMs)}</small>
@@ -1454,7 +1542,7 @@ function App() {
   )
   return (
     <div className={'shell ' + (collapsed ? 'compact' : '')}>
-      <WindowBar close={() => {
+      <WindowBar blocked={!!busy || !!dialog} close={() => {
         if (unsaved.current) run(tr('Сохраняем'), async () => window.runtime.Quit())
         else window.runtime.Quit()
       }} />
@@ -1487,7 +1575,7 @@ function App() {
         </div>
       </aside>
       <main inert={!!busy || !!dialog}>
-        <div className="scroll" key={page === 1 ? 'library' : page + '-' + step + '-' + summary}>
+        <div ref={scroll} className="scroll" key={page === 1 ? 'library' : page + '-' + step + '-' + summary}>
           <div className={'body ' + (page === 0 && step === 0 && !finished ? 'home' : '')}>
             <header>
               {page === 0 && !summary && (
@@ -1522,12 +1610,12 @@ function App() {
                 <button aria-label={tr('Скрыть сообщение')} onClick={() => setRestoreError('')}><X /></button>
               </div>
             )}
-            {saveError && <div role="alert" className="alert">
+            {saveError && <div role="alert" className="alert operationError">
               <CircleAlert />{tr('Правки не сохранены.')} {message(saveError)}
               <button onClick={() => run(tr('Сохраняем'), async () => {})}>{tr('Повторить сохранение')}</button>
             </div>}
-            {error && (
-              <div role="alert" className="alert">
+            {error && !saveError && (
+              <div role="alert" className="alert operationError">
                 <CircleAlert />
                 {message(error)}
                 <button aria-label={tr('Скрыть ошибку')} onClick={() => warn('')}>
@@ -1925,7 +2013,8 @@ function App() {
                   <p>{tr('Нет подходящих записей')}</p>
                   <button className="soft" onClick={() => {setHistoryQuery(''); setHistoryKind('all'); setDeleting('')}}>{tr('Сбросить фильтры')}</button>
                 </div>}
-                {localMatches.map(item => (
+                {historyPager}
+                {localMatches.slice(historyStart,historyStart+historySize).map(item => (
                   <div className="row history" key={item.ID}>
                     {item.Kind === 'job' ? <Search /> : item.Kind === 'copy' ? <Copy /> : <Library />}
                     <div className="name">
@@ -1933,7 +2022,7 @@ function App() {
                         {historyKinds[item.Kind]}
                         {item.Title && ` · ${item.Title}`}
                       </strong>
-                      <small>{historyDate(item.When)} · {item.Kind === 'copy'
+                      <small>{dateLabels.get(item.ID)} · {item.Kind === 'copy'
                         ? tr('Ссылок: {0}', number(item.Links))
                         : item.Kind === 'review' ? tr('Треков: {0}', number(item.Total))
                         : unfinished(item) ? tr('Готово: {0} из {1}', number(item.Complete), number(item.Total))
@@ -1984,7 +2073,8 @@ function App() {
                   <label><input type="checkbox" checked={undoOnly} onChange={e => setUndoOnly(e.target.checked)} />{tr('Только доступные для отката')}</label>
                 </div>
                 {!transfers.length && <p className="empty">{tr('Нет переносов для отката.')}</p>}
-                {transfers.map((h) => (
+                {historyPager}
+                {transfers.slice(historyStart,historyStart+historySize).map((h) => (
                   <div key={h.When} className="row history">
                     <Mark spotify />
                     <div className="name">
@@ -2049,11 +2139,15 @@ function App() {
                     <label htmlFor="client">{tr('Client ID приложения Spotify')}</label>
                     <small>{tr('Укажите Client ID из Spotify Developer Dashboard. Владельцу приложения в режиме Personal нужен Premium.')}</small>
                     <button className="dashboardLink" onClick={() => confirm('setup')}><CircleHelp />{tr('Где взять Client ID?')}</button>
-                    <div className="row config">
-                      <input id="client" value={s.ClientID} placeholder={tr('Введите Client ID')} spellCheck={false}
+                    <form className="row config" onSubmit={event => {
+                      event.preventDefault()
+                      if (s.ClientID && !invalidClient) connect()
+                    }}>
+                      <input id="client" aria-invalid={invalidClient} aria-describedby="clientHelp" value={s.ClientID} placeholder={tr('Введите Client ID')} spellCheck={false}
                         onChange={(e) => update({ ClientID: e.target.value.trim() })} />
-                      <button className="soft" disabled={!s.ClientID} onClick={connect}><Plus />{tr('Подключить')}</button>
-                    </div>
+                      <button type="submit" className="soft" disabled={!s.ClientID || invalidClient}><Plus />{tr('Подключить')}</button>
+                    </form>
+                    <small id="clientHelp" className={invalidClient ? 'outstanding' : ''}>{tr('Введите Client ID, не Client Secret. Формат: 32 символа, цифры и буквы A–F.')}</small>
                     <small>{tr('Адрес перенаправления:')} <code>http://127.0.0.1:8888/callback</code></small>
                     <label className="remember">
                       <input type="checkbox" checked={!s.SessionOnly}
@@ -2061,7 +2155,7 @@ function App() {
                       {tr('Запоминать вход на этом компьютере')}
                     </label>
                     <small>{tr('Windows защищает данные входа в вашем профиле. Для общего компьютера можно выбрать вход на один сеанс.')}</small>
-                    {restoreError && <button className="soft" onClick={disconnect}>{tr('Удалить сохранённый вход')}</button>}
+                    {storedLogin && <button className="soft" onClick={disconnect}>{tr('Удалить сохранённый вход')}</button>}
                   </div>}
                   {account && <small>{s.SessionOnly ? tr('Сеанс завершится при закрытии TunePort.') :
                     tr('Вход сохранён в профиле Windows. При выходе TunePort удалит данные авторизации.')}</small>}
@@ -2091,6 +2185,7 @@ function App() {
                     <p>{tr('Windows защищает сохранённый вход Spotify. Файлы коллекции, истории и экспорта TunePort не шифрует.')}</p>
                   </details>
                   {!usage && !error && <p>{tr('Подсчитываем объём данных…')}</p>}
+                  {!!usage?.Unindexed && <p className="outstanding">{tr('Записей без исправного индекса: {0}. Очистка истории удалит и их.',number(usage.Unindexed))}</p>}
                   {usage && (['collection','cache','covers','history','decisions'] as const).map(kind => {
                     const [title, hint, question] = dataDescriptions[kind]
                     const count = kind === 'collection' ? source.length : kind === 'history' ? usage.Entries : kind === 'covers' ? usage.Covers : kind === 'cache' ? usage.Cached : usage.Decisions
@@ -2133,7 +2228,7 @@ function App() {
                   {changed && <button onClick={() => {setS(savedValues); setSavedSettings(false)}}>{tr('Отменить правки')}</button>}
                   <button
                     className="primary"
-                    disabled={!changed || !validBudget(s.Budget)}
+                    disabled={!changed || !validBudget(s.Budget) || invalidClient}
                     onClick={() =>
                       run(tr('Сохраняем'), async () => {
                         await api.SaveSettings(s)
@@ -2153,9 +2248,9 @@ function App() {
       </main>
       {(busy || dialog) && (
         <div className="overlay">
-          <div role="dialog" aria-modal="true" className={busy === searching || dialog === 'paused' ? 'modal searchModal' : 'modal'}>
+          <div ref={modal} tabIndex={-1} role="dialog" aria-modal="true" className={busy === searching || dialog === 'paused' ? 'modal searchModal' : 'modal'}>
             {busy === searching || dialog === 'paused' ? (
-              <SearchProgress key={dialog} retryAt={quotaUntil} stop={stop} stats={stats} tracks={selected} wait={spotifyWait}
+              <SearchProgress key={dialog} retryAt={quotaUntil} stop={stop} stats={stats} tracks={progressTracks} wait={spotifyWait}
                 budget={s.Budget} budgetReached={dialog === 'paused' && !!state?.BudgetReached}
                 paused={dialog === 'paused'} resume={start}
                 review={() => { confirm(''); if (!state?.Complete) state?.saved ? navigation(2) : next(1) }} />
@@ -2173,8 +2268,8 @@ function App() {
             ) : dialog === 'exportSelection' ? (
               <div className="guide exportSelection">
                 <h2>{tr('Экспорт выбранных треков')}</h2>
-                <p>{tr('Всего:')} {number(selected.length)}{tr('. Сохраним в порядке Яндекс Музыки, включая выбранные треки вне фильтра.')}</p>
-                <button className="soft" autoFocus onClick={() => run(tr('Сохраняем файл'), async () => setExportPath(await api.Export(selected)))}>
+                <p>{tr('Всего:')} {number(selectedCount)}{tr('. Сохраним в порядке Яндекс Музыки, включая выбранные треки вне фильтра.')}</p>
+                <button className="soft" autoFocus onClick={() => run(tr('Сохраняем файл'), async () => setExportPath(await api.Export(selected())))}>
                   <FileJson />{tr('Коллекция для TunePort · JSON')}
                 </button>
                 <button className="soft" onClick={() => exportFree('source')}>
@@ -2232,8 +2327,9 @@ function App() {
                   <ol>
                     <li><b>{tr('Загрузите треки.')}</b> {tr('Вставьте ссылку на открытый плейлист. Для «Мне нравится» понадобится архив Яндекс ID.')}</li>
                     <li><b>{tr('Выберите треки.')}</b> {tr('Подключите Spotify для поиска по каталогу или нажмите «Без входа». Во втором случае найдётся только часть записей.')}</li>
-                    <li><b>{tr('Проверьте совпадения.')}</b> {tr('Отметьте нужные версии и нажмите «Скопировать ссылки».')}</li>
-                    <li><b>{tr('Вставьте ссылки.')}</b> {tr('Откройте пустой плейлист в приложении Spotify для Windows и нажмите Ctrl+V.')}</li>
+                    <li><b>{tr('Проверьте совпадения.')}</b> {tr('Отметьте нужные версии треков.')}</li>
+                    <li><b>{tr('Для плейлиста:')}</b> {tr('Нажмите «Скопировать ссылки» и вставьте их в пустой плейлист Spotify для Windows через Ctrl+V.')}</li>
+                    <li><b>{tr('Для «Любимых»:')}</b> {tr('Если доступна кнопка «В „Любимые“», нажмите её и подтвердите добавление в аккаунт Spotify.')}</li>
                   </ol>
                   <button autoFocus className="primary" onClick={() => confirm('')}>{tr('Понятно')}</button>
                 </> : <>
@@ -2265,7 +2361,7 @@ function App() {
                 <p>{tr('ListenBrainz может найти лишь часть треков. Проверьте ссылки в Spotify перед выбором.')}</p>
                 <p>{account ? tr('Чтобы найти больше треков, вернитесь к списку и нажмите «Найти в Spotify».') :
                   tr('Чтобы найти больше треков, укажите Client ID приложения Spotify в настройках и подключите аккаунт.')}</p>
-                <p>{tr('При нажатии «Найти ссылки» TunePort отправит в ListenBrainz названия треков, исполнителей и альбомов. Выбрано треков:')} {number(selected.length)}.</p>
+                <p>{tr('При нажатии «Найти ссылки» TunePort отправит в ListenBrainz названия треков, исполнителей и альбомов. Выбрано треков:')} {number(selectedCount)}.</p>
                 <div className="row freeActions">
                   <button className="soft" onClick={() => review(false)}>{tr('Вставить ссылки вручную')}</button>
                   <button autoFocus onClick={() => confirm('')}>{tr('Отмена')}</button>

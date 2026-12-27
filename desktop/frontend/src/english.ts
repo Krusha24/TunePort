@@ -1,4 +1,11 @@
 export const english = {
+  "Отметьте нужные версии треков.": "Select the versions you want.",
+  "Для плейлиста:": "For a playlist:",
+  "Нажмите «Скопировать ссылки» и вставьте их в пустой плейлист Spotify для Windows через Ctrl+V.": "Click Copy links and paste them into an empty playlist in Spotify for Windows with Ctrl+V.",
+  "Для «Любимых»:": "For Liked Songs:",
+  "Если доступна кнопка «В „Любимые“», нажмите её и подтвердите добавление в аккаунт Spotify.": "If Add to Liked Songs is available, click it and confirm the addition to your Spotify account.",
+  "Введите Client ID, не Client Secret. Формат: 32 символа, цифры и буквы A–F.": "Enter the Client ID, not the Client Secret. Use 32 characters: digits and letters A–F.",
+  "Записей без исправного индекса: {0}. Очистка истории удалит и их.": "Entries with a missing or damaged index: {0}. Clearing history removes these too.",
   "Правки не сохранены.": "Changes have not been saved.",
   "Повторить сохранение": "Retry saving",
   "Доступно для отката: {0}": "Available to undo: {0}",
