@@ -1,5 +1,4 @@
 #define AppVersion GetVersionNumbersString(Binary)
-#define ReleaseVersion RemoveFileExt(AppVersion)
 
 [Setup]
 AppId=TunePort.Krusha24
@@ -8,7 +7,8 @@ AppVersion={#ReleaseVersion}
 AppPublisher=Krusha24
 AppPublisherURL=https://github.com/Krusha24
 VersionInfoVersion={#AppVersion}
-VersionInfoProductVersion={#ReleaseVersion}
+VersionInfoProductVersion={#AppVersion}
+VersionInfoProductTextVersion={#ReleaseVersion}
 VersionInfoCopyright=© 2026 Krusha24
 DefaultDirName={localappdata}\Programs\TunePort
 PrivilegesRequired=lowest

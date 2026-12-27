@@ -41,9 +41,16 @@ func (a *App) CheckForUpdates(current string) UpdateResult {
 
 func checkRelease(ctx context.Context, current string, transport http.RoundTripper) UpdateResult {
 	failed := UpdateResult{Status: "failed"}
-	installed := releaseNumbers(current)
+	base, candidate, isRC := strings.Cut(current, "-rc.")
+	installed := releaseNumbers(base)
 	if installed == nil {
 		return failed
+	}
+	if isRC {
+		n, err := strconv.ParseUint(candidate, 10, 16)
+		if err != nil || n == 0 || n == 65535 || strconv.FormatUint(n, 10) != candidate {
+			return failed
+		}
 	}
 	// This request is independent of Spotify authentication and transfer jobs.
 	client := http.Client{
@@ -96,7 +103,7 @@ func checkRelease(ctx context.Context, current string, transport http.RoundTripp
 	if !ok || latest == nil {
 		return failed
 	}
-	if slices.Compare(latest, installed) > 0 {
+	if cmp := slices.Compare(latest, installed); cmp > 0 || (cmp == 0 && isRC) {
 		return UpdateResult{Status: "available", Version: version}
 	}
 	return UpdateResult{Status: "current"}

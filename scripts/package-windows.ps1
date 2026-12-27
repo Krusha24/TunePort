@@ -6,7 +6,7 @@ function Assert-CleanTree {
 }
 function Build-Packages {
     $version = (Get-Content desktop/frontend/package.json -Raw | ConvertFrom-Json).version
-    if ($version -notmatch '^\d+\.\d+\.\d+$') { throw 'Expected a numeric release version' }
+    $fileVersion = & .\scripts\windows-version.ps1 -Version $version
     $out = Join-Path $PWD "dist\$version"
     $exe = Join-Path $out 'TunePort.exe'
     $prefix = Join-Path $out "TunePort-$version-windows-x64"
@@ -22,11 +22,12 @@ function Build-Packages {
     if ($LASTEXITCODE) { throw 'Notices failed' }
     npm.cmd run build --prefix desktop/frontend
     if ($LASTEXITCODE) { throw 'Frontend failed' }
-    go run github.com/tc-hib/go-winres@v0.3.3 make --in desktop/winres.json --arch amd64 --out desktop/icon --product-version $version --file-version "$version.0"
+    go run github.com/tc-hib/go-winres@v0.3.3 make --in desktop/winres.json --arch amd64 --out desktop/icon --product-version $version --file-version $fileVersion
     if ($LASTEXITCODE) { throw 'Resources failed' }
     go build -trimpath -tags 'desktop,production' -ldflags '-H windowsgui -s -w' -o $exe ./desktop
-    if ($LASTEXITCODE -or (Get-Item $exe).VersionInfo.ProductVersion -ne $version) { throw 'EXE build failed' }
-    & $compiler /Qp "/DBinary=$exe" "/O$out" packaging/windows.iss
+    if ($LASTEXITCODE -or (Get-Item $exe).VersionInfo.ProductVersion -ne $version -or
+        (Get-Item $exe).VersionInfo.FileVersion -ne $fileVersion) { throw 'EXE build failed' }
+    & $compiler /Qp "/DBinary=$exe" "/DReleaseVersion=$version" "/O$out" packaging/windows.iss
     if ($LASTEXITCODE -or !(Test-Path $setup)) { throw 'Installer failed' }
     Compress-Archive -LiteralPath $exe,'LICENSE','THIRD_PARTY_NOTICES.txt','PRIVACY.md','packaging\START.txt' -DestinationPath $zip -Force
     $files = @($exe, $setup, $zip)

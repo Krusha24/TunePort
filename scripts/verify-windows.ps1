@@ -4,7 +4,7 @@ param(
     [switch]$IncludeSource
 )
 $ErrorActionPreference = 'Stop'
-if ($Version -notmatch '^\d+\.\d+\.\d+$') { throw 'Invalid version' }
+$null = & "$PSScriptRoot\windows-version.ps1" -Version $Version
 $prefix = "TunePort-$Version-windows-x64"
 $expected = @('TunePort.exe', "$prefix-setup.exe", "$prefix-portable.zip")
 if ($IncludeSource) { $expected += "TunePort-$Version-source.zip" }
