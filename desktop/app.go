@@ -27,7 +27,7 @@ import (
 
 type App struct {
 	english           atomic.Bool
-	imported          []json.RawMessage
+	imported          []yandex.Track
 	collectionID      string
 	pickSequence      int
 	ctx               context.Context
@@ -226,14 +226,7 @@ func (a *App) ImportArchive(password string, keepRepeats bool) (*Collection, err
 	if err != nil {
 		return nil, err
 	}
-	b, err := json.Marshal(tracks)
-	if err != nil {
-		return nil, err
-	}
-	if err := ctx.Err(); err != nil {
-		return nil, err
-	}
-	return a.finishImport(ctx, b)
+	return a.finishImport(ctx, tracks)
 }
 
 func (a *App) Import(link string) (*Collection, error) {
@@ -242,7 +235,7 @@ func (a *App) Import(link string) (*Collection, error) {
 		return nil, err
 	}
 	defer end()
-	var b []byte
+	var tracks []yandex.Track
 	if link == "" {
 		path, err := runtime.OpenFileDialog(a.ctx, runtime.OpenDialogOptions{Title: a.text("Открыть коллекцию", "Open collection"), Filters: []runtime.FileFilter{{DisplayName: a.text("Экспорт TunePort", "TunePort export"), Pattern: "*.json"}}})
 		if path == "" || err != nil {
@@ -256,25 +249,21 @@ func (a *App) Import(link string) (*Collection, error) {
 			return nil, errors.New("Не удалось открыть файл коллекции")
 		}
 		defer f.Close()
-		b, err = decodeCollection(ctx, f)
+		tracks, err = decodeCollection(ctx, f)
 		if err != nil {
 			return nil, err
 		}
 	} else {
-		tracks, err := yandex.NewClient("").Playlist(ctx, link)
-		if err != nil {
-			return nil, err
-		}
-		b, err = json.Marshal(tracks)
+		tracks, err = yandex.NewClient("").Playlist(ctx, link)
 		if err != nil {
 			return nil, err
 		}
 	}
-	return a.finishImport(ctx, b)
+	return a.finishImport(ctx, tracks)
 }
 
-func (a *App) finishImport(ctx context.Context, b []byte) (*Collection, error) {
-	collection, err := a.commitCollection(ctx, b, false)
+func (a *App) finishImport(ctx context.Context, tracks []yandex.Track) (*Collection, error) {
+	collection, err := a.commitCollection(ctx, tracks, false)
 	if err != nil {
 		return nil, err
 	}
@@ -589,10 +578,7 @@ func (a *App) Export(src []search.Source) (string, error) {
 		if s.Order < 1 || s.Order > len(a.imported) {
 			return "", errors.New("Коллекция изменилась")
 		}
-		var t yandex.Track
-		if err := json.Unmarshal(a.imported[s.Order-1], &t); err != nil {
-			return "", errors.New("Не удалось прочитать трек из коллекции")
-		}
+		t := a.imported[s.Order-1]
 		cleanTrack(&t)
 		selected = append(selected, t)
 	}

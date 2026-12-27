@@ -12,6 +12,7 @@ import (
 	"path/filepath"
 	"strings"
 
+	"tuneport/internal/search"
 	"tuneport/internal/yandex"
 )
 
@@ -60,11 +61,13 @@ func cleanTrack(t *yandex.Track) {
 	}
 }
 
-func readCollectionFile(r io.Reader) ([]byte, error) {
-	return decodeCollection(context.Background(), r)
+// A capacity hint only: older files may omit id, and extra fields may contain
+// the same key. Validation and position limits use the actual decoded rows.
+func trackBuffer(b []byte) []yandex.Track {
+	return make([]yandex.Track, 0, min(maxCollectionRows, bytes.Count(b, []byte(`"id"`))))
 }
 
-func decodeCollection(ctx context.Context, r io.Reader) ([]byte, error) {
+func decodeCollection(ctx context.Context, r io.Reader) ([]yandex.Track, error) {
 	b, err := io.ReadAll(io.LimitReader(r, maxCollectionBytes+1))
 	if err != nil {
 		return nil, errors.New("Не удалось прочитать файл коллекции")
@@ -77,7 +80,7 @@ func decodeCollection(ctx context.Context, r io.Reader) ([]byte, error) {
 	if tok, err := dec.Token(); err != nil || tok != json.Delim('[') {
 		return nil, invalid
 	}
-	var tracks []yandex.Track
+	tracks := trackBuffer(b)
 	for dec.More() {
 		if err := ctx.Err(); err != nil {
 			return nil, err
@@ -98,19 +101,20 @@ func decodeCollection(ctx context.Context, r io.Reader) ([]byte, error) {
 	if _, err := dec.Token(); err != io.EOF {
 		return nil, invalid
 	}
-	return json.Marshal(tracks)
+	return tracks, nil
 }
 
 type Collection struct {
-	ID        string
-	Tracks    []LibraryTrack
-	Selected  []int // nil = select all on import; [] = explicitly deselected
-	Recovered bool
+	ID            string
+	Tracks        []LibraryTrack
+	Selected      []int // nil = select all on import; [] = explicitly deselected
+	Recovered     bool
+	SelectionLost bool
 }
 
 type collectionFile struct {
 	ID        string
-	Original  json.RawMessage
+	Original  []yandex.Track
 	Recovered bool
 }
 
@@ -123,38 +127,47 @@ type selectionFile struct {
 func (a *App) collectionPath() string { return filepath.Join(a.dir, "collection.json") }
 func (a *App) selectionPath() string  { return filepath.Join(a.dir, "collection-selection.json") }
 
-func parseCollection(b []byte) ([]LibraryTrack, []json.RawMessage, error) {
-	var tracks []LibraryTrack
-	if json.Unmarshal(b, &tracks) != nil || len(tracks) == 0 {
-		return nil, nil, errors.New("Нужен JSON со списком треков TunePort")
+func libraryTrack(t yandex.Track, order int) LibraryTrack {
+	return LibraryTrack{Source: search.Source{
+		ID: t.ID, Title: t.Title, Artist: t.Artist, Album: t.Album, DurationMS: t.DurationMS, Order: order,
+	}, CoverURI: t.CoverURI, Available: t.Available}
+}
+
+func libraryRows(ctx context.Context, original []yandex.Track) ([]LibraryTrack, error) {
+	if len(original) == 0 {
+		return nil, errors.New("Нужен JSON со списком треков TunePort")
 	}
-	for i := range tracks {
-		tracks[i].Order = i + 1
-		if !validMetadata(tracks[i].ID, tracks[i].Title, tracks[i].Artist) {
-			return nil, nil, fmt.Errorf("Некорректный трек в позиции %d", i+1)
+	tracks := make([]LibraryTrack, len(original))
+	for i, t := range original {
+		if err := ctx.Err(); err != nil {
+			return nil, err
 		}
+		if !validMetadata(t.ID, t.Title, t.Artist) {
+			return nil, fmt.Errorf("Некорректный трек в позиции %d", i+1)
+		}
+		tracks[i] = libraryTrack(t, i+1)
 	}
-	var original []json.RawMessage
-	if err := json.Unmarshal(b, &original); err != nil {
-		return nil, nil, err
-	}
-	return tracks, original, nil
+	return tracks, nil
 }
 
 func (a *App) replaceCollection(b []byte, recovered bool) (*Collection, error) {
-	return a.commitCollection(context.Background(), b, recovered)
+	var tracks []yandex.Track
+	if err := json.Unmarshal(b, &tracks); err != nil {
+		return nil, err
+	}
+	return a.commitCollection(context.Background(), tracks, recovered)
 }
 
-func (a *App) commitCollection(ctx context.Context, b []byte, recovered bool) (*Collection, error) {
+func (a *App) commitCollection(ctx context.Context, original []yandex.Track, recovered bool) (*Collection, error) {
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
-	tracks, original, err := parseCollection(b)
+	tracks, err := libraryRows(ctx, original)
 	if err != nil {
 		return nil, err
 	}
 	id := rand.Text()
-	data, err := json.Marshal(collectionFile{id, b, recovered})
+	data, err := json.Marshal(collectionFile{id, original, recovered})
 	if err != nil {
 		return nil, err
 	}
@@ -205,26 +218,28 @@ func (a *App) LoadCollection() (*Collection, error) {
 	if err != nil {
 		return nil, err
 	}
-	var saved collectionFile
+	saved := collectionFile{Original: trackBuffer(b)}
 	if err := json.Unmarshal(b, &saved); err != nil {
 		return nil, errors.New("Не удалось прочитать сохранённую коллекцию")
 	}
 	if saved.ID == "" {
 		return nil, nil
 	}
-	tracks, original, err := parseCollection(saved.Original)
+	tracks, err := libraryRows(context.Background(), saved.Original)
 	if err != nil {
 		return nil, err
 	}
 	var choice selectionFile
+	out := &Collection{ID: saved.ID, Tracks: tracks, Recovered: saved.Recovered}
 	if data, err := os.ReadFile(a.selectionPath()); err == nil {
 		if err := json.Unmarshal(data, &choice); err != nil {
-			return nil, errors.New("Не удалось восстановить выделение треков")
+			choice = selectionFile{}
+			out.SelectionLost = true
+			out.Selected = []int{}
 		}
 	} else if !errors.Is(err, os.ErrNotExist) {
 		return nil, err
 	}
-	out := &Collection{ID: saved.ID, Tracks: tracks, Recovered: saved.Recovered}
 	if choice.ID == saved.ID {
 		out.Selected = choice.Selected
 		if len(choice.Excluded) > 0 {
@@ -240,7 +255,7 @@ func (a *App) LoadCollection() (*Collection, error) {
 			}
 		}
 	}
-	a.imported, a.collectionID, a.pickSequence = original, saved.ID, 0
+	a.imported, a.collectionID, a.pickSequence = saved.Original, saved.ID, 0
 	return out, nil
 }
 

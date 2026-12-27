@@ -5,6 +5,8 @@ import (
 	"errors"
 	"os"
 	"testing"
+
+	"tuneport/internal/yandex"
 )
 
 func TestCancelledImportPreservesProfile(t *testing.T) {
@@ -18,7 +20,7 @@ func TestCancelledImportPreservesProfile(t *testing.T) {
 	}
 	ctx, cancel := context.WithCancel(context.Background())
 	cancel()
-	next := []byte(`[{"title":"B","artist":"Band"}]`)
+	next := []yandex.Track{{Title: "B", Artist: "Band"}}
 	if _, err = a.finishImport(ctx, next); !errors.Is(err, context.Canceled) {
 		t.Fatal(err)
 	}
@@ -29,6 +31,10 @@ func TestCancelledImportPreservesProfile(t *testing.T) {
 	}
 	if err = os.WriteFile(a.selectionPath(), []byte("{"), 0600); err != nil {
 		t.Fatal(err)
+	}
+	got, err = restart.LoadCollection()
+	if err != nil || !got.SelectionLost || got.ID != first.ID || got.Selected == nil || len(got.Selected) != 0 {
+		t.Fatal("damaged selection must leave library accessible without selecting everything", got, err)
 	}
 	if _, err = a.finishImport(context.Background(), next); err != nil {
 		t.Fatal(err)

@@ -1,7 +1,6 @@
 package main
 
 import (
-	"encoding/json"
 	"errors"
 	"net/url"
 	"os"
@@ -226,12 +225,9 @@ func (a *App) unselectedJSON(draft []search.Result, withOptions bool) ([]byte, e
 		}
 		track := LibraryTrack{Source: s}
 		if s.Order > 0 && s.Order <= len(a.imported) {
-			var original LibraryTrack
-			if json.Unmarshal(a.imported[s.Order-1], &original) == nil {
-				original.Order = s.Order
-				if original.Source == s {
-					track = original
-				}
+			original := libraryTrack(a.imported[s.Order-1], s.Order)
+			if original.Source == s {
+				track = original
 			}
 		}
 		tracks = append(tracks, track)

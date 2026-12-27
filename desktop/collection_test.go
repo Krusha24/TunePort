@@ -2,26 +2,32 @@ package main
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
 	"slices"
 	"strings"
 	"testing"
 
 	"tuneport/internal/search"
+	"tuneport/internal/yandex"
 )
 
 func TestCollectionFilePrivacy(t *testing.T) {
 	const entry = `{"id":"42","artist":"Band","title":"Song","available":false,"addedAt":"2021-02-01","url":"https://music.yandex.ru/track/42?private","coverUri":"cover?private","session":{"token":"private"}}`
-	b, err := readCollectionFile(strings.NewReader("\ufeff[" + entry + "," + entry + "]"))
+	tracks, err := decodeCollection(context.Background(), strings.NewReader("\ufeff["+entry+","+entry+"]"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	b, err := json.Marshal(tracks)
 	if err != nil || bytes.Contains(b, []byte("private")) || !bytes.Contains(b, []byte("2021-02-01")) {
 		t.Fatal("unexpected fields in normalized collection", err)
 	}
-	rows, _, err := parseCollection(b)
+	rows, err := libraryRows(context.Background(), tracks)
 	if err != nil || len(rows) != 2 || rows[1].Order != 2 || rows[0].Available == nil || *rows[0].Available {
 		t.Fatal("lost order, duplicates or availability", err)
 	}
 	for _, invalid := range []string{"[" + entry, "[" + entry + "]{}", "[" + entry + ",]"} {
-		if _, err := readCollectionFile(strings.NewReader(invalid)); err == nil {
+		if _, err := decodeCollection(context.Background(), strings.NewReader(invalid)); err == nil {
 			t.Fatal("partial collection accepted")
 		}
 	}
@@ -30,20 +36,20 @@ func TestCollectionFilePrivacy(t *testing.T) {
 func TestUnavailableSelectionRoundTrip(t *testing.T) {
 	const entry = `{"id":"42","title":"Lost","available":false}`
 	for _, bad := range []string{"null", `{}`, `{"wrong":1}`} {
-		if _, err := readCollectionFile(strings.NewReader("[" + entry + "," + bad + "]")); err == nil || !strings.Contains(err.Error(), "2") {
+		if _, err := decodeCollection(context.Background(), strings.NewReader("["+entry+","+bad+"]")); err == nil || !strings.Contains(err.Error(), "2") {
 			t.Fatal(bad, err)
 		}
 	}
-	a := App{imported: []json.RawMessage{json.RawMessage(entry)}}
+	a := App{imported: []yandex.Track{{ID: "42", Title: "Lost", Available: new(bool)}}}
 	b, err := a.unselectedJSON([]search.Result{{Source: search.Source{ID: "42", Title: "Lost", Order: 1}, Status: "skipped"}}, false)
 	if err != nil {
 		t.Fatal(err)
 	}
-	data, err := readCollectionFile(bytes.NewReader(b))
+	data, err := decodeCollection(context.Background(), bytes.NewReader(b))
 	if err != nil {
 		t.Fatal(err)
 	}
-	rows, _, err := parseCollection(data)
+	rows, err := libraryRows(context.Background(), data)
 	if err != nil || len(rows) != 1 || rows[0].ID != "42" || rows[0].Available == nil || *rows[0].Available {
 		t.Fatal(rows, err)
 	}
@@ -52,7 +58,7 @@ func TestUnavailableSelectionRoundTrip(t *testing.T) {
 func TestCollectionSurvivesRestart(t *testing.T) {
 	dir := t.TempDir()
 	a := App{dir: dir}
-	const track = `{"id":"42","artist":"Band","title":"Song","available":false,"coverUri":"art","extra":"export"}`
+	const track = `{"id":"42","artist":"Band","title":"Song","available":false,"coverUri":"art","addedAt":"2021-02-01","order":7}`
 	raw := []byte("[" + track + `,{"id":"3","missing":true},` + track + "]")
 	c, err := a.replaceCollection(raw, false)
 	if err != nil {
@@ -72,9 +78,14 @@ func TestCollectionSurvivesRestart(t *testing.T) {
 	if err != nil || v.ID != c.ID || len(v.Tracks) != 3 || !slices.Equal(v.Selected, []int{3, 2}) || v.Tracks[2].Order != 3 || v.Tracks[2].CoverURI != "art" || v.Tracks[0].Available == nil || *v.Tracks[0].Available {
 		t.Fatal(v, err)
 	}
+	var expected []yandex.Track
+	if err := json.Unmarshal(raw, &expected); err != nil {
+		t.Fatal(err)
+	}
 	export, err := json.Marshal(restart.imported)
-	if err != nil || !bytes.Equal(export, raw) {
-		t.Fatal(string(export), err)
+	want, _ := json.Marshal(expected)
+	if err != nil || !bytes.Equal(export, want) {
+		t.Fatal("lost original metadata", string(export), err)
 	}
 	if err := restart.SaveSelection(v.ID, 1, []int{}); err != nil {
 		t.Fatal(err)

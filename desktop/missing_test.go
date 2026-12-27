@@ -6,6 +6,7 @@ import (
 
 	"tuneport/internal/search"
 	"tuneport/internal/spotify"
+	"tuneport/internal/yandex"
 )
 
 func TestMissingRoundTrip(t *testing.T) {
@@ -18,8 +19,8 @@ func TestMissingRoundTrip(t *testing.T) {
 		{Source: s, Status: "skipped", Candidates: []search.Candidate{{}}},
 		{Source: again},
 		{Source: again, Candidates: []search.Candidate{{Track: spotify.Track{ID: "1234567890123456789012"}}}},
-	}, imported: []json.RawMessage{[]byte(`{"id":"a","artist":"Band","title":"Song","available":false}`),
-		nil, nil, nil, []byte(`{"id":"other","available":true}`)}}
+	}, imported: []yandex.Track{{ID: "a", Artist: "Band", Title: "Song", Available: new(bool)},
+		{}, {}, {}, {ID: "other", Available: new(true)}}}
 	_, draft, err := reviewOutput(a.rows, []string{"", "", "", "", "1234567890123456789012"}, false)
 	if err != nil {
 		t.Fatal(err)
@@ -36,12 +37,12 @@ func TestMissingRoundTrip(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	tracks, raw, err := parseCollection(b)
+	var tracks []LibraryTrack
+	err = json.Unmarshal(b, &tracks)
 	if err != nil || len(tracks) != 2 || tracks[0].Available == nil || *tracks[0].Available || tracks[1].Available != nil || tracks[1].ID != "a" {
 		t.Fatal(tracks, err)
 	}
-	var exported search.Source
-	if json.Unmarshal(raw[1], &exported) != nil || exported != again {
-		t.Fatal(exported)
+	if tracks[1].Source != again {
+		t.Fatal(tracks[1])
 	}
 }

@@ -18,7 +18,7 @@ export type Settings = {
   Manual: boolean
   Wait: boolean
 }
-export type Collection = { ID: string; Tracks: Source[]; Selected: number[] | null; Recovered: boolean }
+export type Collection = { ID: string; Tracks: Source[]; Selected: number[] | null; Recovered: boolean; SelectionLost: boolean }
 export type DataKind = 'collection' | 'cache' | 'covers' | 'history' | 'decisions'
 export type DataUsage = {
   CollectionBytes: number
