@@ -586,6 +586,7 @@ function App() {
     [choices, choose] = useState<string[]>([])
   const [marks, setMarks] = useState<ReviewMark[]>([])
   const savingReview = useRef(Promise.resolve())
+  const writingReview = useRef(false)
   const unsaved = useRef<null | (() => Promise<void>)>(null)
   const revision = useRef(0)
   const pendingPaste = useRef<null | { index: number; choices: string[]; marks: ReviewMark[]; duplicates: boolean }>(null)
@@ -957,10 +958,12 @@ function App() {
   const reviewID = state?.ReviewID || state?.JobID || (state?.saved?.ID.startsWith('copy-') ? '' : state?.saved?.ID) || ''
   const freeResults = useMemo(() => results.some(r => r.chartsChecked || r.note?.includes('ListenBrainz') ||
     r.candidates?.some(c => c.origin === 'ListenBrainz' || c.origin === 'Kworb')), [state?.Rows])
-  const missingCharts = results.filter(r => !r.pending && !r.chartsChecked && !r.candidates?.length && !r.unavailable?.length).length
-  const chartHits = results.filter(r => r.candidates?.some(c => c.origin === 'Kworb')).length
-  const listenHits = results.filter(r => r.candidates?.some(c => c.origin === 'ListenBrainz')).length
-  const pastedHits = results.filter(r => r.candidates?.some(c => c.origin === 'pasted')).length
+  const { missingCharts, chartHits, listenHits, pastedHits } = useMemo(() => ({
+    missingCharts: results.filter(r => !r.pending && !r.chartsChecked && !r.candidates?.length && !r.unavailable?.length).length,
+    chartHits: results.filter(r => r.candidates?.some(c => c.origin === 'Kworb')).length,
+    listenHits: results.filter(r => r.candidates?.some(c => c.origin === 'ListenBrainz')).length,
+    pastedHits: results.filter(r => r.candidates?.some(c => c.origin === 'pasted')).length,
+  }), [state?.Rows])
   const bulkAllowed = state?.offline && !state.saved?.Source && !state.saved?.ID?.startsWith('copy-') && listenHits + chartHits > 0
   const undoCount = bulkAllowed ? marks.filter(undoable).length : 0
   const bulkCount = summary ? marks.filter(m => undoable(m) || m === 'bulk').length : 0
@@ -977,8 +980,8 @@ function App() {
       if (rows.some(r => r.candidates?.some(c => c.origin === 'Kworb'))) setProvider('Kworb')
     })
   }
-  const accepted = choices.filter(Boolean)
-  const chosen = new Set(accepted).size
+  const accepted = useMemo(() => choices.filter(Boolean), [choices])
+  const chosen = useMemo(() => new Set(accepted).size, [accepted])
   const totalLinks = duplicates ? accepted.length : chosen
   const pending = state ? Math.max(0, (state.offline && !state.saved?.Source ? results.length : selectedCount) - state.Complete) : 0
   const totalPositions = (state?.Complete ?? 0) + pending
@@ -1055,7 +1058,8 @@ function App() {
     }
     choose(updated)
     setMarks(nextMarks)
-    // Keep rapid manual edits in order, and finish them before changing the active review.
+    // Each snapshot includes all earlier edits. Keep only the newest waiting
+    // snapshot while a write is in flight. run() drains this before switching.
     const save = async () => {
       await api.SaveReview(updated, keep, nextMarks, reviewID)
       if (unsaved.current === save) {
@@ -1064,7 +1068,26 @@ function App() {
       }
     }
     unsaved.current = save
-    savingReview.current = savingReview.current.then(save).catch(e => setSaveError(String(e)))
+    if (writingReview.current) return
+    writingReview.current = true
+    savingReview.current = drainReview()
+  }
+  async function drainReview() {
+    try {
+      while (unsaved.current) {
+        const write = unsaved.current
+        try {
+          await write()
+        } catch (e) {
+          if (write === unsaved.current) {
+            setSaveError(String(e))
+            return
+          }
+        }
+      }
+    } finally {
+      writingReview.current = false
+    }
   }
   function selectID(i: number, id: string) {
     if (pendingPaste.current?.index === i) revision.current++
@@ -1263,8 +1286,14 @@ function App() {
       if (reviewFilter === 'review') return !results[i].pending && results[i].status !== 'auto'
       return categories[i] === reviewFilter
     }), [checking, matchingRows, reviewFilter, categories, state?.Rows])
-  const scopedCount = (kind: string) => matchingRows.filter(({i}) => categories[i] === kind).length
-  const outsideFilter = checking ? accepted.length - visible.filter(({i}) => choices[i]).length : 0
+  const scopeCounts = useMemo(() => {
+    const counts = { chosen: 0, missing: 0, pending: 0, undecided: 0 }
+    if (checking) for (const {i} of matchingRows) counts[categories[i]]++
+    return counts
+  }, [checking, matchingRows, categories])
+  const scopedCount = (kind: keyof typeof scopeCounts) => scopeCounts[kind]
+  const outsideFilter = checking ? accepted.length - (visible === matchingRows ? scopeCounts.chosen :
+    visible.filter(({i}) => choices[i]).length) : 0
   const startAt = Math.min(offset, Math.max(0, Math.floor((visible.length - 1) / 40) * 40))
   const pageRows = checking ? visible.slice(startAt, startAt + 40) : []
   function changePage(start:number,history=false) {
@@ -2382,10 +2411,10 @@ function App() {
                   </>
                 )}
                 <p>{message(progress.label)}</p>
-                <button className="soft" onClick={() => stop().catch(e => warn(String(e)))}>
+                {busy !== tr('Сохраняем') && <button className="soft" onClick={() => stop().catch(e => warn(String(e)))}>
                   <Pause />
                   {tr('Остановить')}
-                </button>
+                </button>}
               </>
             ) : (
               <>
