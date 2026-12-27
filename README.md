@@ -4,7 +4,7 @@ TunePort помогает перенести плейлисты и любимы�
 в Spotify на Windows. Загрузите публичный плейлист или архив Яндекс ID,
 проверьте найденные версии и скопируйте ссылки в плейлист Spotify.
 
-**0.9.0-rc.1 · Кандидат в публичную бету.** [Что изменилось](CHANGELOG.md)
+**0.9.0-rc.2 · Кандидат в публичную бету.** [Что изменилось](CHANGELOG.md)
 
 Для первого переноса попробуйте небольшой публичный плейлист. Выберите
 **Найти ссылки**, проверьте варианты и подтвердите подходящие записи.
@@ -345,7 +345,7 @@ TunePort оставляет выбор пользователю. Повтор т
 npm ci --prefix desktop/frontend
 node scripts/notices.mjs
 npm run build --prefix desktop/frontend
-# Значок и сведения о версии для Windows x64
+# Значок окна Wails (RT_GROUP_ICON #3) и сведения о версии для Windows x64
 $version = (Get-Content desktop/frontend/package.json -Raw | ConvertFrom-Json).version
 $fileVersion = & .\scripts\windows-version.ps1 -Version $version
 go run github.com/tc-hib/go-winres@v0.3.3 make --in desktop/winres.json --arch amd64 --out desktop/icon --product-version $version --file-version $fileVersion
@@ -383,7 +383,7 @@ go build -trimpath -tags desktop,production -ldflags "-H windowsgui -s -w" -o di
 Для повторной проверки распакованного комплекта укажите папку и версию:
 
 ```powershell
-.\scripts\verify-windows.ps1 -Directory .\dist\0.9.0-rc.1 -Version '0.9.0-rc.1' -IncludeSource
+.\scripts\verify-windows.ps1 -Directory .\dist\0.9.0-rc.2 -Version '0.9.0-rc.2' -IncludeSource
 ```
 
 Скрипт сверяет SHA-256 четырёх файлов, состав portable-архива и совпадение
