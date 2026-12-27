@@ -2,6 +2,7 @@ package main
 
 import (
 	"bytes"
+	"context"
 	"crypto/rand"
 	"encoding/json"
 	"errors"
@@ -27,6 +28,10 @@ func cleanTrack(t *yandex.Track) {
 }
 
 func readCollectionFile(r io.Reader) ([]byte, error) {
+	return decodeCollection(context.Background(), r)
+}
+
+func decodeCollection(ctx context.Context, r io.Reader) ([]byte, error) {
 	b, err := io.ReadAll(io.LimitReader(r, maxCollectionBytes+1))
 	if err != nil {
 		return nil, errors.New("Не удалось прочитать файл коллекции")
@@ -41,6 +46,9 @@ func readCollectionFile(r io.Reader) ([]byte, error) {
 	}
 	var tracks []yandex.Track
 	for dec.More() {
+		if err := ctx.Err(); err != nil {
+			return nil, err
+		}
 		if len(tracks) >= 100000 {
 			return nil, errors.New("В коллекции больше 100 000 позиций")
 		}
@@ -104,14 +112,27 @@ func parseCollection(b []byte) ([]LibraryTrack, []json.RawMessage, error) {
 }
 
 func (a *App) replaceCollection(b []byte, recovered bool) (*Collection, error) {
+	return a.commitCollection(context.Background(), b, recovered)
+}
+
+func (a *App) commitCollection(ctx context.Context, b []byte, recovered bool) (*Collection, error) {
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
 	tracks, original, err := parseCollection(b)
 	if err != nil {
 		return nil, err
 	}
 	id := rand.Text()
-	if err := writeFile(a.collectionPath(), collectionFile{id, b, recovered}); err != nil {
+	data, err := json.Marshal(collectionFile{id, b, recovered})
+	if err != nil {
 		return nil, err
 	}
+	if err := writeBytesContext(ctx, a.collectionPath(), data); err != nil {
+		return nil, err
+	}
+	// Only discard the previous selection after the new collection is durable.
+	_ = os.Remove(a.selectionPath())
 	a.imported, a.collectionID, a.pickSequence = original, id, 0
 	return &Collection{ID: id, Tracks: tracks, Recovered: recovered}, nil
 }

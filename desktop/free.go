@@ -59,7 +59,7 @@ func (a *App) ExportFree(mode string, src []search.Source, choices []string) (st
 	if !strings.EqualFold(filepath.Ext(path), ".html") {
 		return "", errors.New("Укажите имя с расширением .html")
 	}
-	if err := os.WriteFile(path, b.Bytes(), 0600); err != nil {
+	if err := writeBytes(path, b.Bytes()); err != nil {
 		return "", err
 	}
 	_ = exec.Command("explorer.exe", path).Start()

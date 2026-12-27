@@ -79,6 +79,13 @@ func writeFile(path string, value any) error {
 }
 
 func writeBytes(path string, b []byte) error {
+	return writeBytesContext(context.Background(), path, b)
+}
+
+func writeBytesContext(ctx context.Context, path string, b []byte) error {
+	if err := ctx.Err(); err != nil {
+		return err
+	}
 	f, err := os.CreateTemp(filepath.Dir(path), ".tuneport-*")
 	if err != nil {
 		return err
@@ -88,7 +95,14 @@ func writeBytes(path string, b []byte) error {
 		f.Close()
 		return err
 	}
+	if err = f.Sync(); err != nil {
+		f.Close()
+		return err
+	}
 	if err = f.Close(); err != nil {
+		return err
+	}
+	if err = ctx.Err(); err != nil {
 		return err
 	}
 	return os.Rename(f.Name(), path)
@@ -209,7 +223,7 @@ func (a *App) ImportArchive(password string, keepRepeats bool) (*Collection, err
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
-	return a.finishImport(b)
+	return a.finishImport(ctx, b)
 }
 
 func (a *App) Import(link string) (*Collection, error) {
@@ -224,12 +238,15 @@ func (a *App) Import(link string) (*Collection, error) {
 		if path == "" || err != nil {
 			return nil, err
 		}
+		if err := ctx.Err(); err != nil {
+			return nil, err
+		}
 		f, err := os.Open(path)
 		if err != nil {
 			return nil, errors.New("Не удалось открыть файл коллекции")
 		}
 		defer f.Close()
-		b, err = readCollectionFile(f)
+		b, err = decodeCollection(ctx, f)
 		if err != nil {
 			return nil, err
 		}
@@ -243,11 +260,11 @@ func (a *App) Import(link string) (*Collection, error) {
 			return nil, err
 		}
 	}
-	return a.finishImport(b)
+	return a.finishImport(ctx, b)
 }
 
-func (a *App) finishImport(b []byte) (*Collection, error) {
-	collection, err := a.replaceCollection(b, false)
+func (a *App) finishImport(ctx context.Context, b []byte) (*Collection, error) {
+	collection, err := a.commitCollection(ctx, b, false)
 	if err != nil {
 		return nil, err
 	}
