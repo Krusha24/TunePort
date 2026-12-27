@@ -245,7 +245,8 @@ function remainingTime(seconds: number) {
     .map(v => String(v).padStart(2, '0')).join(':')
 }
 
-function SearchProgress({ stats, tracks, wait, budget, budgetReached, paused, resume, review, stop }: {
+function SearchProgress({ stats, tracks, wait, budget, budgetReached, paused, resume, review, stop, retryAt }: {
+  retryAt: number
   stop: () => Promise<void>
   stats: typeof initialSearch
   tracks: Source[]
@@ -318,14 +319,16 @@ function SearchProgress({ stats, tracks, wait, budget, budgetReached, paused, re
           {[stats.Restored > 0 && tr('Из истории: {0}', number(stats.Restored)), stats.Pending > 0 && tr('Ждут уточнения: {0}', number(stats.Pending))].filter(Boolean).join(' · ')}
         </small>}
         {waiting && <p>{tr('Повторим запрос автоматически')} {new Date(until).toLocaleString(locale)}{tr('. Можно остановить ожидание.')}</p>}
-        {budgetReached && <p>{tr('Это лимит TunePort. Можно сразу продолжить поиск. Лимит следующего запуска:')} {number(budget)}.</p>}
+        {budgetReached && <p>{retryAt ? <>
+          {tr('Spotify ограничил поиск до')} {new Date(retryAt).toLocaleString(locale)}
+        </> : <>{tr('Это лимит TunePort. Можно сразу продолжить поиск. Лимит следующего запуска:')} {number(budget)}.</>}</p>}
         {!paused && failure && <p role="alert">{message(failure)}</p>}
       </div>
       <div className="row">
         {paused ? (
           <>
             <button onClick={review}>{done ? tr('К результатам') : tr('Назад')}</button>
-            <button className="primary" onClick={resume}><Play />{tr('Продолжить')}</button>
+            <button className="primary" disabled={!!retryAt} onClick={resume}><Play />{tr('Продолжить')}</button>
           </>
         ) : (
           <button className="soft" disabled={stopping} onClick={async () => {
@@ -2152,7 +2155,7 @@ function App() {
         <div className="overlay">
           <div role="dialog" aria-modal="true" className={busy === searching || dialog === 'paused' ? 'modal searchModal' : 'modal'}>
             {busy === searching || dialog === 'paused' ? (
-              <SearchProgress key={dialog} stop={stop} stats={stats} tracks={selected} wait={spotifyWait}
+              <SearchProgress key={dialog} retryAt={quotaUntil} stop={stop} stats={stats} tracks={selected} wait={spotifyWait}
                 budget={s.Budget} budgetReached={dialog === 'paused' && !!state?.BudgetReached}
                 paused={dialog === 'paused'} resume={start}
                 review={() => { confirm(''); if (!state?.Complete) state?.saved ? navigation(2) : next(1) }} />

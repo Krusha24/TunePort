@@ -71,13 +71,19 @@ func (a *App) searchAfter(clientID string) (string, error) {
 	if clientID == "" || a.db == nil {
 		return "", nil
 	}
-	raw, err := a.db.Get("quota:" + clientID + ":search")
-	if err != nil {
-		return "", err
+	var latest time.Time
+	for _, prefix := range []string{"quota:", "rate:"} {
+		raw, err := a.db.Get(prefix + clientID + ":search")
+		if err != nil {
+			return "", err
+		}
+		var until time.Time
+		if until.UnmarshalText(raw) == nil && until.After(latest) {
+			latest = until
+		}
 	}
-	var until time.Time
-	if until.UnmarshalText(raw) == nil && until.After(time.Now()) {
-		return until.Format(time.RFC3339), nil
+	if latest.After(time.Now()) {
+		return latest.Format(time.RFC3339Nano), nil
 	}
 	return "", nil
 }

@@ -527,6 +527,9 @@ func (a *App) Search(src []search.Source, s Settings, resume string) (SearchStat
 		if errors.As(err, &limit) {
 			state.RetryAt = limit.Until.Format(time.RFC3339Nano)
 			state.Notice = "Spotify временно ограничил запросы. Прогресс сохранён."
+			if state.BudgetReached {
+				state.Notice = "Лимит запуска исчерпан. Продолжите поиск после снятия ограничения Spotify."
+			}
 		}
 	}
 	state.Rows = search.SortedResults(rows)

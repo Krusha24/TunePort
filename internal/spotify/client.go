@@ -85,9 +85,9 @@ func (c *Client) CacheScope() string { return c.account }
 
 func (c *Client) VisitSearches(visit func([]Track)) error {
 	return c.cache.VisitSearches(c.account, func(b []byte) error {
-		var result struct{ Tracks struct{ Items []Track } }
-		if err := json.Unmarshal(b, &result); err != nil {
-			return err
+		var result searchResponse
+		if err := decodeCatalog(b, &result); err != nil {
+			return nil // Ignore invalid legacy entries; get will fetch them again.
 		}
 		visit(result.Tracks.Items)
 		return nil
@@ -167,6 +167,103 @@ func retryAt(header string) time.Time {
 	return time.Now().Add(time.Second)
 }
 
+func (c *Client) limit(endpoint string, res *http.Response, b []byte) (*Limit, error) {
+	var body struct{ Error struct{ Reason string } }
+	_ = json.Unmarshal(b, &body)
+	header := res.Header.Get("Retry-After")
+	l := &Limit{Until: retryAt(header), Quota: body.Error.Reason == "QUOTA_EXCEEDED"}
+	prefix := "rate:"
+	if l.Quota {
+		prefix = "quota:"
+		if header == "" {
+			l.Until = time.Now().Add(24 * time.Hour)
+		}
+	}
+	if c.cache != nil {
+		data, _ := l.Until.MarshalText()
+		if err := c.cache.Set(prefix+c.app+":"+endpoint, data, l.Until.Add(time.Second)); err != nil {
+			return nil, err
+		}
+	}
+	return l, nil
+}
+
+func (c *Client) deadline(endpoint string) (*Limit, error) {
+	if c.cache == nil {
+		return nil, nil
+	}
+	var latest *Limit
+	for _, prefix := range []string{"quota:", "rate:"} {
+		b, err := c.cache.Get(prefix + c.app + ":" + endpoint)
+		if err != nil {
+			return nil, err
+		}
+		if b == nil {
+			continue
+		}
+		var until time.Time
+		if err := until.UnmarshalText(b); err != nil {
+			return nil, err
+		}
+		if until.After(time.Now()) && (latest == nil || until.After(latest.Until)) {
+			latest = &Limit{until, prefix == "quota:"}
+		}
+	}
+	return latest, nil
+}
+
+func (c *Client) waitLimit(ctx context.Context, l *Limit, attempt int) error {
+	if c.Budget > 0 && c.Calls >= c.Budget {
+		return errors.Join(ErrBudget, l)
+	}
+	if attempt >= 3 {
+		return l
+	}
+	if l.Quota || time.Until(l.Until) > 30*time.Second {
+		return c.pause(ctx, l)
+	}
+	if c.OnShortWait != nil {
+		c.OnShortWait(l.Until)
+	}
+	return c.waitForRetry(ctx, l.Until)
+}
+
+type searchResponse struct{ Tracks struct{ Items []Track } }
+type albumPage struct {
+	Items []Track
+	Next  string
+}
+
+func decodeCatalog(b []byte, dst any) error {
+	invalid := errors.New("Spotify вернул неполные данные. Повторите поиск позже.")
+	if err := json.Unmarshal(b, dst); err != nil {
+		return invalid
+	}
+	var items []Track
+	switch v := dst.(type) {
+	case *searchResponse:
+		items = v.Tracks.Items
+	case *albumPage:
+		items = v.Items
+	case *Track:
+		if v.ID == "" {
+			return invalid
+		}
+		return nil
+	default:
+		return nil
+	}
+	if items == nil {
+		return invalid
+	}
+	for _, t := range items {
+		if t.ID == "" {
+			return invalid
+		}
+	}
+	return nil
+}
+
 func (c *Client) get(ctx context.Context, path string, dst any) error {
 	key := "spotify:" + c.account + ":" + path
 	if path != "/me" {
@@ -174,24 +271,30 @@ func (c *Client) get(ctx context.Context, path string, dst any) error {
 		if err != nil {
 			return err
 		}
-		if b != nil {
+		if b != nil && decodeCatalog(b, dst) == nil {
 			c.Hits++
-			return json.Unmarshal(b, dst)
+			return nil
+		} else if b != nil {
+			// A partial decode must never supply fields missing from the retry.
+			switch v := dst.(type) {
+			case *searchResponse:
+				*v = searchResponse{}
+			case *albumPage:
+				*v = albumPage{}
+			case *Track:
+				*v = Track{}
+			}
 		}
 	}
 	endpoint := strings.Split(strings.SplitN(path, "?", 2)[0], "/")[1]
-	block := "quota:" + c.app + ":" + endpoint
-	if b, err := c.cache.Get(block); err != nil {
+	if l, err := c.deadline(endpoint); err != nil {
 		return err
-	} else if b != nil {
-		var until time.Time
-		if err := until.UnmarshalText(b); err != nil {
-			return err
-		}
-		if err := c.pause(ctx, &Limit{until, true}); err != nil {
+	} else if l != nil {
+		if err := c.waitLimit(ctx, l, 0); err != nil {
 			return err
 		}
 	}
+	refreshed := false
 	for attempt := 0; ; attempt++ {
 		if c.Budget > 0 && c.Calls >= c.Budget {
 			return ErrBudget
@@ -218,48 +321,21 @@ func (c *Client) get(ctx context.Context, path string, dst any) error {
 		if err != nil {
 			return err
 		}
+		if res.StatusCode == 401 {
+			if err := c.unauthorized(!refreshed); err != nil {
+				return err
+			}
+			refreshed = true
+			continue
+		}
 		if res.StatusCode == 429 {
-			var body struct {
-				Error struct {
-					Reason string `json:"reason"`
-				} `json:"error"`
+			l, err := c.limit(endpoint, res, b)
+			if err != nil {
+				return err
 			}
-			_ = json.Unmarshal(b, &body)
-			until := retryAt(res.Header.Get("Retry-After"))
-			if body.Error.Reason == "QUOTA_EXCEEDED" {
-				if res.Header.Get("Retry-After") == "" {
-					until = time.Now().Add(24 * time.Hour)
-				}
-				encoded, _ := until.MarshalText()
-				if err := c.cache.Set(block, encoded, until.Add(time.Second)); err != nil {
-					return err
-				}
-				if attempt >= 3 {
-					return &Limit{until, true}
-				}
-				if err := c.pause(ctx, &Limit{until, true}); err != nil {
-					return err
-				}
-				continue
+			if err = c.waitLimit(ctx, l, attempt); err != nil {
+				return err
 			}
-			if attempt >= 3 {
-				return &Limit{until, false}
-			}
-			if time.Until(until) > 30*time.Second {
-				if err := c.pause(ctx, &Limit{until, false}); err != nil {
-					return err
-				}
-				continue
-			}
-			if c.Calls < c.Budget || c.Budget <= 0 {
-				if c.OnShortWait != nil {
-					c.OnShortWait(until)
-				}
-				if err := c.waitForRetry(ctx, until); err != nil {
-					return err
-				}
-			}
-			c.next = until
 			continue
 		}
 		if res.StatusCode == 404 {
@@ -268,7 +344,7 @@ func (c *Client) get(ctx context.Context, path string, dst any) error {
 		if res.StatusCode != 200 {
 			return fmt.Errorf("Spotify %s: HTTP %d", endpoint, res.StatusCode)
 		}
-		if err := json.Unmarshal(b, dst); err != nil {
+		if err := decodeCatalog(b, dst); err != nil {
 			return err
 		}
 		if path == "/me" {
@@ -294,11 +370,7 @@ func (c *Client) waitForRetry(ctx context.Context, until time.Time) error {
 }
 
 func (c *Client) Search(ctx context.Context, q string) ([]Track, error) {
-	var result struct {
-		Tracks struct {
-			Items []Track `json:"items"`
-		} `json:"tracks"`
-	}
+	var result searchResponse
 	err := c.get(ctx, "/search?type=track&limit=10&q="+url.QueryEscape(q), &result)
 	return result.Tracks.Items, err
 }
@@ -318,10 +390,7 @@ func (c *Client) Album(ctx context.Context, album Album) ([]Track, error) {
 	}
 	var all []Track
 	for offset := 0; ; {
-		var page struct {
-			Items []Track `json:"items"`
-			Next  string  `json:"next"`
-		}
+		var page albumPage
 		err := c.get(ctx, fmt.Sprintf("/albums/%s/tracks?limit=10&offset=%d", album.ID, offset), &page)
 		if err != nil {
 			return nil, err

@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"net/http"
 	"net/url"
 	"strings"
@@ -13,6 +14,10 @@ import (
 
 // Mutable library data must never use the catalog response cache.
 func (c *Client) library(ctx context.Context, method string, ids []string) ([]bool, error) {
+	return c.libraryRequest(ctx, method, ids, false)
+}
+
+func (c *Client) libraryRequest(ctx context.Context, method string, ids []string, refreshed bool) ([]bool, error) {
 	if len(ids) == 0 || len(ids) > 40 {
 		return nil, errors.New("ожидается от 1 до 40 треков")
 	}
@@ -31,6 +36,11 @@ func (c *Client) library(ctx context.Context, method string, ids []string) ([]bo
 	if err != nil {
 		return nil, err
 	}
+	if l, err := c.deadline("library"); err != nil {
+		return nil, err
+	} else if l != nil {
+		return nil, l
+	}
 	if err := wait(ctx, time.Until(c.next)); err != nil {
 		return nil, err
 	}
@@ -39,9 +49,24 @@ func (c *Client) library(ctx context.Context, method string, ids []string) ([]bo
 	if err != nil {
 		return nil, requestError(ctx, err)
 	}
+	if res.StatusCode == 401 {
+		res.Body.Close()
+		if err := c.unauthorized(!refreshed); err != nil {
+			return nil, err
+		}
+		if method != "GET" {
+			return nil, errors.New("библиотека Spotify: HTTP 401")
+		}
+		return c.libraryRequest(ctx, method, ids, true)
+	}
 	defer res.Body.Close()
 	if res.StatusCode == 429 {
-		return nil, &Limit{Until: retryAt(res.Header.Get("Retry-After"))}
+		b, _ := io.ReadAll(io.LimitReader(res.Body, 64<<10))
+		l, err := c.limit("library", res, b)
+		if err != nil {
+			return nil, err
+		}
+		return nil, l
 	}
 	if res.StatusCode < 200 || res.StatusCode >= 300 {
 		return nil, fmt.Errorf("библиотека Spotify: HTTP %d", res.StatusCode)

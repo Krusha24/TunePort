@@ -29,6 +29,9 @@ export function tr(key: keyof typeof english, ...params: unknown[]): string {
 
 // Only translate application messages, never catalog or account fields.
 const backend: Record<string, string> = {
+  'Лимит запуска исчерпан. Продолжите поиск после снятия ограничения Spotify.': 'Request budget exhausted. Resume once Spotify allows requests again.',
+  'Spotify вернул неполные данные. Повторите поиск позже.': 'Spotify returned incomplete data. Try searching again later.',
+  'Различаются номера в названии или имени исполнителя': 'Different numbers in the title or artist name.',
   'Откройте «История → Spotify» и сверьте незавершённый перенос.': 'Open History → Spotify and check the unfinished transfer against Spotify.',
   'Бюджет: от 2 до 20 000 запросов': 'Set a limit of 2 to 20,000 requests.',
   'Неизвестный режим': 'Unknown search mode.',

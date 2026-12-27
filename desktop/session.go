@@ -147,7 +147,8 @@ func (a *App) signIn(id string, restore, temporary bool) (string, error) {
 		}
 		return a.storeLogin(id, value)
 	})
-	c, err := spotify.Connect(ctx, h, a.db, id, 1)
+	// Reserve a second /me call for a single refresh after HTTP 401.
+	c, err := spotify.Connect(ctx, h, a.db, id, 2)
 	if ctx.Err() != nil {
 		return "", ctx.Err()
 	}

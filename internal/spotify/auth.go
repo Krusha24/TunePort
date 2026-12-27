@@ -44,16 +44,22 @@ var ErrLoginExpired = errors.New("Spotify отозвал доступ. Войд�
 // Keep the replacement refresh token before using a rotated access token.
 // A transient network error must not discard a working login.
 type sessionSource struct {
-	mu     sync.Mutex
-	source oauth2.TokenSource
-	last   string
-	save   func(string) error
+	mu      sync.Mutex
+	cfg     oauth2.Config
+	session context.Context
+	token   *oauth2.Token
+	last    string
+	save    func(string) error
 }
 
-func (s *sessionSource) Token() (*oauth2.Token, error) {
+func (s *sessionSource) access(ctx context.Context) (*oauth2.Token, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	t, err := s.source.Token()
+	ctx, cancel := context.WithCancel(ctx)
+	defer cancel()
+	stop := context.AfterFunc(s.session, cancel)
+	defer stop()
+	t, err := s.cfg.TokenSource(oauthContext(ctx), s.token).Token()
 	if err != nil {
 		var response *oauth2.RetrieveError
 		if errors.As(err, &response) && response.ErrorCode == "invalid_grant" {
@@ -66,20 +72,54 @@ func (s *sessionSource) Token() (*oauth2.Token, error) {
 		}
 		return nil, errors.New("Не удалось обновить вход в Spotify. Проверьте подключение и повторите попытку")
 	}
-	if s.save != nil && t.RefreshToken != "" && t.RefreshToken != s.last {
-		if err := s.save(t.RefreshToken); err != nil {
-			return nil, err
+	s.token = t
+	if t.RefreshToken != "" && t.RefreshToken != s.last {
+		if s.save != nil {
+			if err := s.save(t.RefreshToken); err != nil {
+				return nil, err
+			}
 		}
 		s.last = t.RefreshToken
 	}
 	return t, nil
 }
 
+func (s *sessionSource) RoundTrip(req *http.Request) (*http.Response, error) {
+	t, err := s.access(req.Context())
+	if err != nil {
+		return nil, err
+	}
+	r := req.Clone(req.Context())
+	t.SetAuthHeader(r)
+	return http.DefaultTransport.RoundTrip(r)
+}
+
+// Only retry reads. The next request obtains a new token and consumes its
+// own request budget. A second rejection ends the saved session.
+func (c *Client) unauthorized(retry bool) error {
+	s, ok := c.http.Transport.(*sessionSource)
+	if !ok {
+		return ErrLoginExpired
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if retry && s.last != "" {
+		s.token = &oauth2.Token{RefreshToken: s.last}
+		return nil
+	}
+	s.token = &oauth2.Token{}
+	s.last = ""
+	if s.save != nil {
+		if err := s.save(""); err != nil {
+			return err
+		}
+	}
+	return ErrLoginExpired
+}
+
 func SessionClient(ctx context.Context, id string, t *oauth2.Token, save func(string) error) *http.Client {
-	cfg := config(id)
-	ctx = oauthContext(ctx)
-	src := &sessionSource{source: cfg.TokenSource(ctx, t), last: t.RefreshToken, save: save}
-	client := oauth2.NewClient(ctx, src)
+	src := &sessionSource{cfg: config(id), session: ctx, token: t, last: t.RefreshToken, save: save}
+	client := &http.Client{Transport: src}
 	client.Timeout = 25 * time.Second
 	client.CheckRedirect = func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }
 	return client
