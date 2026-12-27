@@ -101,7 +101,7 @@ const backend: Record<string, string> = {
   'время для входа истекло': 'Sign-in timed out.',
   'вход отменён': 'Sign-in canceled.',
   'не удалось подтвердить вход в Spotify': 'Could not verify Spotify sign-in.',
-  'Spotify не дал доступ к профилю (HTTP 403). Проверьте аккаунт в браузере и Client ID. Аккаунт должен иметь доступ к приложению в Spotify Dashboard.': 'Spotify denied profile access (HTTP 403). Check your browser account and Client ID. The account must have access to the app in Spotify Dashboard.',
+  'Spotify отказал в доступе к профилю (HTTP 403). Проверьте подключение и доступность Spotify в вашем регионе. Если используете VPN, убедитесь, что он работает и для TunePort. Проверьте аккаунт в браузере, Client ID и разрешения в Spotify Dashboard.': 'Spotify denied profile access (HTTP 403). Check your connection and whether Spotify is available in your region. If you use a VPN, make sure it also covers TunePort. Check the account in your browser, your Client ID and access permissions in Spotify Dashboard.',
   'достигнут заданный предел запросов': 'Request limit reached.',
   'запись Spotify недоступна': 'Spotify track unavailable.',
   'Не удалось связаться со Spotify. Проверьте подключение и повторите попытку': 'Could not reach Spotify. Check your connection and retry.',

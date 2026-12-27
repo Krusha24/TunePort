@@ -4,7 +4,7 @@ TunePort помогает перенести плейлисты и любимы�
 в Spotify на Windows. Загрузите публичный плейлист или архив Яндекс ID,
 проверьте найденные версии и скопируйте ссылки в плейлист Spotify.
 
-**0.9.0-rc.3 · Кандидат в публичную бету.** [Что изменилось](CHANGELOG.md)
+**0.9.0-rc.4 · Кандидат в публичную бету.** [Что изменилось](CHANGELOG.md)
 
 Для первого переноса попробуйте небольшой публичный плейлист. Выберите
 **Найти ссылки**, проверьте варианты и подтвердите подходящие записи.
@@ -152,7 +152,11 @@ setting also applies to new HTML reports. Track metadata stays in the original l
 
 ## Если Spotify не дал доступ к профилю (HTTP 403)
 
-После ответа в браузере TunePort отдельно проверяет доступ к профилю.
+После ответа в браузере TunePort напрямую запрашивает профиль у Spotify.
+Проверьте подключение и доступность Spotify в вашем регионе. Если используете
+VPN, убедитесь, что через него идут и запросы TunePort. Расширение браузера
+обычно действует только на сам браузер.
+
 Проверьте, какой аккаунт открыт на [сайте Spotify](https://www.spotify.com/account/)
 в браузере по умолчанию. На другом компьютере может быть выбран другой аккаунт.
 Сравните Client ID в TunePort с ID приложения в [Spotify Dashboard](https://developer.spotify.com/dashboard).
@@ -393,7 +397,7 @@ go build -trimpath -tags desktop,production -ldflags "-H windowsgui -s -w" -o di
 Для повторной проверки распакованного комплекта укажите папку и версию:
 
 ```powershell
-.\scripts\verify-windows.ps1 -Directory .\dist\0.9.0-rc.3 -Version '0.9.0-rc.3' -IncludeSource
+.\scripts\verify-windows.ps1 -Directory .\dist\0.9.0-rc.4 -Version '0.9.0-rc.4' -IncludeSource
 ```
 
 Скрипт сверяет SHA-256 четырёх файлов, состав portable-архива и совпадение
