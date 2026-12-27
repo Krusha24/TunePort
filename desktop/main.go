@@ -28,8 +28,10 @@ func main() {
 	if err = os.MkdirAll(dir, 0700); err != nil {
 		log.Fatal(err)
 	}
-	db, err := storage.Open(filepath.Join(dir, "cache.sqlite"))
+	path := filepath.Join(dir, "cache.sqlite")
+	db, err := storage.Open(path)
 	if err != nil {
+		showDatabaseError(path, err)
 		log.Fatal(err)
 	}
 	defer db.Close()

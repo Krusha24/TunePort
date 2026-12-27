@@ -19,11 +19,12 @@ func TestReopenBeforeFirstResult(t *testing.T) {
 	}
 	defer db.Close()
 	a := App{dir: dir, db: db}
-	if err := a.SaveSettings(Settings{ClientID: "client", Mode: "balanced", Budget: 100}); err != nil {
+	client := strings.Repeat("a", 32)
+	if err := a.SaveSettings(Settings{ClientID: client, Mode: "balanced", Budget: 100}); err != nil {
 		t.Fatal(err)
 	}
 	until := time.Now().UTC().Add(time.Hour).Truncate(time.Second)
-	if err := db.Set("quota:client:search", []byte(until.Format(time.RFC3339)), until); err != nil {
+	if err := db.Set("quota:"+client+":search", []byte(until.Format(time.RFC3339)), until); err != nil {
 		t.Fatal(err)
 	}
 	id := "job-" + strings.Repeat("1", 64)
@@ -34,7 +35,7 @@ func TestReopenBeforeFirstResult(t *testing.T) {
 	for _, account := range []string{"", "other", "original"} {
 		a.account = account
 		if account != "" {
-			a.clientID = "client"
+			a.clientID = client
 		}
 		view, err := a.OpenLocal(id)
 		if err != nil || view.ID != id || len(view.Source) != 1 || len(view.Rows) != 0 || view.SearchAfter != until.Format(time.RFC3339) || view.Resume != (account == "original") {
@@ -100,5 +101,34 @@ func TestSelectiveCleanup(t *testing.T) {
 	}
 	if data, err := db.Decisions("second"); err != nil || data == nil {
 		t.Fatal(data, err)
+	}
+}
+
+func TestHistoryCleanupWithoutIndex(t *testing.T) {
+	db, err := storage.Open(":memory:")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	a := App{dir: t.TempDir(), db: db}
+	id := "review-" + strings.Repeat("a", 32)
+	files := []string{id + ".data", id + ".edits", "job-" + strings.Repeat("b", 64) + ".meta", "history-account.json", id + ".other", "unknown.data"}
+	for _, file := range files {
+		if err := os.WriteFile(filepath.Join(a.dir, file), []byte("{"), 0600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	u, err := a.DataUsage("")
+	if err != nil || u.Entries != 2 || u.Unindexed != 2 || u.HistoryBytes != 3 {
+		t.Fatal(u, err)
+	}
+	if err := a.ClearData("history"); err != nil {
+		t.Fatal(err)
+	}
+	for i, file := range files {
+		_, err := os.Stat(filepath.Join(a.dir, file))
+		if os.IsNotExist(err) != (i < 3) {
+			t.Fatal(file, err)
+		}
 	}
 }

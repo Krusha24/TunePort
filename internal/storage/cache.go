@@ -3,12 +3,20 @@ package storage
 
 import (
 	"database/sql"
+	"sync"
 	"time"
 
 	_ "modernc.org/sqlite"
 )
 
-type Cache struct{ db *sql.DB }
+type Cache struct {
+	db         *sql.DB
+	coverMu    sync.Mutex
+	coverEpoch uint64
+}
+
+const trackKeys = `key GLOB 'spotify:*:/tracks/*'`
+const trackCode = `CASE WHEN json_valid(CAST(value AS TEXT)) THEN upper(json_extract(CAST(value AS TEXT),'$.external_ids.isrc')) END`
 
 func Open(path string) (*Cache, error) {
 	db, err := sql.Open("sqlite", path)
@@ -23,12 +31,13 @@ func Open(path string) (*Cache, error) {
 	CREATE TABLE IF NOT EXISTS decisions (
 		scope TEXT PRIMARY KEY, data BLOB NOT NULL
 	);
-	DELETE FROM cache WHERE expires <= unixepoch();`)
+	DELETE FROM cache WHERE expires <= unixepoch();
+	CREATE INDEX IF NOT EXISTS cache_isrc ON cache (` + trackCode + `,key,expires) WHERE ` + trackKeys + `;`)
 	if err != nil {
 		db.Close()
 		return nil, err
 	}
-	return &Cache{db}, nil
+	return &Cache{db: db}, nil
 }
 
 // Only explicit decisions, never catalog responses, survive the cache TTL.
@@ -62,13 +71,32 @@ func (c *Cache) ClearCatalog() error {
 }
 
 func (c *Cache) CoverSize() (count, bytes int64, err error) {
-	err = c.db.QueryRow(`SELECT count(*),coalesce(sum(length(value)),0) FROM cache WHERE key GLOB 'cover:img:*'`).Scan(&count, &bytes)
+	err = c.db.QueryRow(`SELECT count(*),coalesce(sum(length(value)),0) FROM cache WHERE key GLOB 'cover:*'`).Scan(&count, &bytes)
 	return
 }
 
 func (c *Cache) ClearCovers() error {
+	c.coverMu.Lock()
+	defer c.coverMu.Unlock()
+	c.coverEpoch++
 	_, err := c.db.Exec(`DELETE FROM cache WHERE key GLOB 'cover:*'`)
 	return err
+}
+
+func (c *Cache) CoverEpoch() uint64 {
+	c.coverMu.Lock()
+	defer c.coverMu.Unlock()
+	return c.coverEpoch
+}
+
+// A download started before ClearCovers must not repopulate the cache.
+func (c *Cache) StoreCover(epoch uint64, key string, data []byte, expires time.Time) error {
+	c.coverMu.Lock()
+	defer c.coverMu.Unlock()
+	if epoch != c.coverEpoch {
+		return nil
+	}
+	return c.Set(key, data, expires)
 }
 
 // Trim in batches instead of scanning on every thumbnail write.
@@ -107,9 +135,7 @@ func (c *Cache) VisitSearches(scope string, visit func([]byte) error) error {
 
 // Track responses are scoped to one Spotify account and its current cache TTL.
 func (c *Cache) TracksByISRC(scope, code string) ([][]byte, error) {
-	rows, err := c.db.Query(`SELECT value FROM cache WHERE key GLOB ? AND expires>unixepoch()
-		AND CASE WHEN json_valid(CAST(value AS TEXT)) THEN upper(json_extract(CAST(value AS TEXT),'$.external_ids.isrc')) END=?
-		ORDER BY key`, "spotify:"+scope+":/tracks/*", code)
+	rows, err := c.db.Query(trackLookup, "spotify:"+scope+":/tracks/*", code)
 	if err != nil {
 		return nil, err
 	}
@@ -124,6 +150,9 @@ func (c *Cache) TracksByISRC(scope, code string) ([][]byte, error) {
 	}
 	return results, rows.Err()
 }
+
+const trackLookup = `SELECT value FROM cache WHERE ` + trackKeys + ` AND key GLOB ? AND expires>unixepoch()
+		AND ` + trackCode + `=? ORDER BY key`
 
 func (c *Cache) Get(key string) ([]byte, error) {
 	var data []byte

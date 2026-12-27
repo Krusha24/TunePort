@@ -7,7 +7,6 @@ import (
 	"io"
 	"os"
 	"path/filepath"
-	"strings"
 
 	"github.com/wailsapp/wails/v2/pkg/runtime"
 	"golang.org/x/oauth2"
@@ -82,11 +81,22 @@ func (a *App) RestoreSession() (string, error) {
 	if s.SessionOnly {
 		return "", nil
 	}
+	if s.ClientID != "" && !clientIDPattern.MatchString(s.ClientID) {
+		return "", errClientID
+	}
 	return a.signIn(s.ClientID, true, false)
 }
 
 func (a *App) Connect(id string) (string, error) {
-	return a.signIn(strings.TrimSpace(id), false, a.Settings().SessionOnly)
+	if !clientIDPattern.MatchString(id) {
+		return "", errClientID
+	}
+	return a.signIn(id, false, a.Settings().SessionOnly)
+}
+
+func (a *App) HasSavedLogin() bool {
+	_, err := os.Stat(a.loginPath())
+	return !errors.Is(err, os.ErrNotExist)
 }
 
 func (a *App) signIn(id string, restore, temporary bool) (string, error) {

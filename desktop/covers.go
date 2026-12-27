@@ -41,6 +41,7 @@ func (s *coverServer) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	key := "cover:img:" + m[1]
+	epoch := s.db.CoverEpoch()
 	data, _ := s.db.Get(key)
 	if len(data) == 0 {
 		select {
@@ -55,7 +56,7 @@ func (s *coverServer) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 				http.NotFound(w, r)
 				return
 			}
-			_ = s.db.Set(key, data, time.Now().Add(7*24*time.Hour))
+			_ = s.db.StoreCover(epoch, key, data, time.Now().Add(7*24*time.Hour))
 			if s.writes.Add(1)%128 == 1 {
 				_ = s.db.TrimCovers()
 			}

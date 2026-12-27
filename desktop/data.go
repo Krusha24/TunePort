@@ -4,6 +4,9 @@ import (
 	"encoding/json"
 	"errors"
 	"os"
+	"path/filepath"
+	"slices"
+	"strings"
 	"time"
 )
 
@@ -12,6 +15,7 @@ type DataUsage struct {
 	Covers, CoverBytes               int64
 	Cached, CacheBytes, HistoryBytes int64
 	Entries, Decisions               int
+	Unindexed                        int
 	SearchAfter                      string
 }
 
@@ -35,19 +39,16 @@ func (a *App) DataUsage(clientID string) (DataUsage, error) {
 	if err != nil {
 		return usage, err
 	}
-	entries, err := a.localHistory()
+	entries, size, err := a.historyFiles()
 	if err != nil {
 		return usage, err
 	}
 	usage.Entries = len(entries)
-	for _, entry := range entries {
-		for _, suffix := range localSuffixes {
-			info, err := os.Stat(a.localPath(entry.ID, suffix))
-			if err == nil {
-				usage.HistoryBytes += info.Size()
-			} else if !errors.Is(err, os.ErrNotExist) {
-				return usage, err
-			}
+	usage.HistoryBytes = size
+	for id := range entries {
+		var entry LocalEntry
+		if a.readLocal(id, ".meta", &entry) != nil || entry.ID != id {
+			usage.Unindexed++
 		}
 	}
 	if a.account != "" {
@@ -65,6 +66,31 @@ func (a *App) DataUsage(clientID string) (DataUsage, error) {
 	}
 	usage.SearchAfter, err = a.searchAfter(clientID)
 	return usage, err
+}
+
+// Count all owned files, even when the last write never reached the index.
+// Spotify rollback journals have a separate name and are never included.
+func (a *App) historyFiles() (map[string]bool, int64, error) {
+	files, err := os.ReadDir(a.dir)
+	if err != nil {
+		return nil, 0, err
+	}
+	ids := map[string]bool{}
+	var size int64
+	for _, file := range files {
+		suffix := filepath.Ext(file.Name())
+		id := strings.TrimSuffix(file.Name(), suffix)
+		if !file.Type().IsRegular() || !slices.Contains(localSuffixes, suffix) || !localID.MatchString(id) {
+			continue
+		}
+		info, err := file.Info()
+		if err != nil {
+			return nil, 0, err
+		}
+		ids[id] = true
+		size += info.Size()
+	}
+	return ids, size, nil
 }
 
 func (a *App) searchAfter(clientID string) (string, error) {
@@ -104,12 +130,12 @@ func (a *App) ClearData(kind string) error {
 		}
 		return a.db.ClearDecisions(a.account)
 	case "history":
-		entries, err := a.localHistory()
+		entries, _, err := a.historyFiles()
 		if err != nil {
 			return err
 		}
-		for _, entry := range entries {
-			if err := a.deleteLocal(entry.ID); err != nil {
+		for id := range entries {
+			if err := a.deleteLocal(id); err != nil {
 				return err
 			}
 		}

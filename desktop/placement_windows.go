@@ -3,7 +3,9 @@ package main
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"os"
+	"path/filepath"
 	"strings"
 	"unsafe"
 
@@ -11,6 +13,18 @@ import (
 	wailswin "github.com/wailsapp/wails/v2/pkg/options/windows"
 	"golang.org/x/sys/windows"
 )
+
+// Wails and its dialogs are not available until the profile is open.
+func showDatabaseError(path string, cause error) {
+	lang, _, _ := windows.NewLazySystemDLL("kernel32.dll").NewProc("GetUserDefaultUILanguage").Call()
+	text := "TunePort could not open the local database.\n\n%s\n%s\n\nDo not delete this file: it also stores matching decisions. Close TunePort and back up the entire folder first:\n%s\n\nCheck permissions and free space. If the database is damaged, restore it from a working backup."
+	if lang&0x3ff == 0x19 {
+		text = "TunePort не удалось открыть локальную базу данных.\n\n%s\n%s\n\nНе удаляйте файл: в нём также хранятся решения по сопоставлению треков. Закройте TunePort и сначала сделайте резервную копию всей папки:\n%s\n\nПроверьте права доступа и свободное место. Если база повреждена, восстановите её из исправной копии."
+	}
+	body, _ := windows.UTF16PtrFromString(fmt.Sprintf(text, path, cause, filepath.Dir(path)))
+	title, _ := windows.UTF16PtrFromString("TunePort")
+	_, _ = windows.MessageBox(0, body, title, windows.MB_OK|windows.MB_ICONERROR|windows.MB_SETFOREGROUND)
+}
 
 // WINDOWPLACEMENT uses workspace coordinates and preserves the normal
 // rectangle while maximised. Windows adjusts it if a monitor was removed.

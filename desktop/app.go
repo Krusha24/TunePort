@@ -11,6 +11,7 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"regexp"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -110,7 +111,13 @@ func writeBytesContext(ctx context.Context, path string, b []byte) error {
 	return os.Rename(f.Name(), path)
 }
 
+var clientIDPattern = regexp.MustCompile(`^[0-9a-fA-F]{32}$`)
+var errClientID = errors.New("Проверьте Client ID Spotify: нужны 32 символа, цифры и буквы A–F.")
+
 func validateSettings(s Settings) error {
+	if s.ClientID != "" && !clientIDPattern.MatchString(s.ClientID) {
+		return errClientID
+	}
 	if s.Budget < 2 || s.Budget > 20000 {
 		return errors.New("Бюджет: от 2 до 20 000 запросов")
 	}
@@ -172,6 +179,7 @@ func (a *App) CoverURIs(ids []string) (map[string]string, error) {
 	ctx, cancel := context.WithTimeout(a.ctx, 12*time.Second)
 	defer cancel()
 	covers := make(map[string]string, len(ids))
+	epoch := a.db.CoverEpoch()
 	var missing []string
 	for _, id := range ids {
 		if len(id) > 20 {
@@ -196,7 +204,7 @@ func (a *App) CoverURIs(ids []string) (map[string]string, error) {
 	for _, row := range rows {
 		covers[row.ID] = row.CoverURI
 		if row.CoverURI != "" {
-			_ = a.db.Set("cover:uri:"+row.ID, []byte(row.CoverURI), time.Now().Add(24*time.Hour))
+			_ = a.db.StoreCover(epoch, "cover:uri:"+row.ID, []byte(row.CoverURI), time.Now().Add(24*time.Hour))
 		}
 	}
 	return covers, nil

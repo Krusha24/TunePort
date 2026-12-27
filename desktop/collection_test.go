@@ -95,6 +95,32 @@ func TestCollectionSurvivesRestart(t *testing.T) {
 	}
 }
 
+func TestCompactSelectionSurvivesRestart(t *testing.T) {
+	a := App{dir: t.TempDir()}
+	c, err := a.replaceCollection([]byte(`[{"id":"7"},{"id":"8"},{"id":"7"}]`), false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err = a.SaveExclusions(c.ID, 2, []int{1}); err != nil {
+		t.Fatal(err)
+	}
+	if err = a.SaveSelection(c.ID, 1, []int{1}); err != nil {
+		t.Fatal(err)
+	}
+	restart := App{dir: a.dir}
+	view, err := restart.LoadCollection()
+	if err != nil || !slices.Equal(view.Selected, []int{2, 3}) {
+		t.Fatal(view, err)
+	}
+	if err = a.SaveExclusions(c.ID, 3, []int{}); err != nil {
+		t.Fatal(err)
+	}
+	view, err = restart.LoadCollection()
+	if err != nil || view.Selected != nil {
+		t.Fatal(view, err)
+	}
+}
+
 func TestCollectionRecoveryAndClearing(t *testing.T) {
 	a := App{dir: t.TempDir()}
 	job := LocalEntry{ID: "job-" + strings.Repeat("1", 64), Kind: "job", Total: 2}

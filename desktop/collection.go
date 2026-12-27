@@ -117,6 +117,7 @@ type collectionFile struct {
 type selectionFile struct {
 	ID       string
 	Selected []int
+	Excluded []int `json:",omitempty"`
 }
 
 func (a *App) collectionPath() string { return filepath.Join(a.dir, "collection.json") }
@@ -226,6 +227,18 @@ func (a *App) LoadCollection() (*Collection, error) {
 	out := &Collection{ID: saved.ID, Tracks: tracks, Recovered: saved.Recovered}
 	if choice.ID == saved.ID {
 		out.Selected = choice.Selected
+		if len(choice.Excluded) > 0 {
+			omit := make(map[int]bool, len(choice.Excluded))
+			for _, n := range choice.Excluded {
+				omit[n] = true
+			}
+			out.Selected = make([]int, 0, len(tracks))
+			for i := range tracks {
+				if !omit[i+1] {
+					out.Selected = append(out.Selected, i+1)
+				}
+			}
+		}
 	}
 	a.imported, a.collectionID, a.pickSequence = original, saved.ID, 0
 	return out, nil
@@ -233,6 +246,14 @@ func (a *App) LoadCollection() (*Collection, error) {
 
 // Store only positions on selection changes. Duplicate recordings are independent.
 func (a *App) SaveSelection(id string, sequence int, orders []int) error {
+	return a.savePositions(id, sequence, orders, false)
+}
+
+func (a *App) SaveExclusions(id string, sequence int, orders []int) error {
+	return a.savePositions(id, sequence, orders, true)
+}
+
+func (a *App) savePositions(id string, sequence int, orders []int, excluded bool) error {
 	a.work.Lock()
 	defer a.work.Unlock()
 	if id == "" || id != a.collectionID || sequence <= a.pickSequence {
@@ -246,7 +267,11 @@ func (a *App) SaveSelection(id string, sequence int, orders []int) error {
 	if orders == nil {
 		orders = []int{}
 	}
-	if err := writeFile(a.selectionPath(), selectionFile{id, orders}); err != nil {
+	choice := selectionFile{ID: id, Selected: orders}
+	if excluded {
+		choice.Selected, choice.Excluded = nil, orders
+	}
+	if err := writeFile(a.selectionPath(), choice); err != nil {
 		return err
 	}
 	a.pickSequence = sequence
