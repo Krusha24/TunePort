@@ -1,12 +1,12 @@
 <p align="center"><img src="desktop/frontend/public/tuneport.png" width="72" alt=""></p>
 <h1 align="center">TunePort</h1>
 <p align="center"><strong>Плейлисты и «Мне нравится» из Яндекс Музыки в Spotify</strong></p>
-<p align="center">Windows 10/11 x64 · 0.9.0 · Публичная бета · <a href="README.en.md">English</a></p>
+<p align="center">Windows 10/11 x64 · 0.9.1 · Публичная бета · <a href="README.en.md">English</a></p>
 
 <p align="center">
-  <a href="https://github.com/Krusha24/TunePort/releases/download/v0.9.0/TunePort-0.9.0-windows-x64-setup.exe"><strong>Скачать установщик</strong></a>
-  &nbsp; · &nbsp; <a href="https://github.com/Krusha24/TunePort/releases/download/v0.9.0/TunePort-0.9.0-windows-x64-portable.zip">ZIP без установки</a>
-  &nbsp; · &nbsp; <a href="https://github.com/Krusha24/TunePort/releases/tag/v0.9.0">Все файлы и SHA-256</a>
+  <a href="https://github.com/Krusha24/TunePort/releases/download/v0.9.1/TunePort-0.9.1-windows-x64-setup.exe"><strong>Скачать установщик</strong></a>
+  &nbsp; · &nbsp; <a href="https://github.com/Krusha24/TunePort/releases/download/v0.9.1/TunePort-0.9.1-windows-x64-portable.zip">ZIP без установки</a>
+  &nbsp; · &nbsp; <a href="https://github.com/Krusha24/TunePort/releases/tag/v0.9.1">Все файлы и SHA-256</a>
 </p>
 
 TunePort находит записи в Spotify и помогает проверить, что вместо оригинала в плейлист не попадёт ремикс или концертная версия. Начать можно бесплатно, без Spotify Premium и ключей разработчика.
@@ -17,7 +17,7 @@ TunePort находит записи в Spotify и помогает провер
 
 1. **Загрузите музыку.** Вставьте ссылку на открытый плейлист Яндекс Музыки. Для «Мне нравится» выберите архив Яндекс ID во вкладке с тем же названием.
 2. **Отметьте треки.** Для первого раза попробуйте небольшой список. Нажмите **Без входа → Найти ссылки**.
-3. **Проверьте варианты.** Откройте найденные ссылки в Spotify и подтвердите подходящие записи. Если чего-то не хватает, попробуйте **Поискать в Kworb** или вставьте ссылку вручную.
+3. **Проверьте варианты.** Нажмите **Проверить по очереди**, откройте ссылки в Spotify и подтвердите подходящие записи. Если чего-то не хватает, попробуйте **Поискать в Kworb** или вставьте ссылку вручную.
 4. **Перенесите в Spotify.** Нажмите **Скопировать ссылки**. В Spotify для Windows откройте пустой плейлист, щёлкните вне строки поиска и нажмите **Ctrl+V**.
 
 TunePort копирует подтверждённые ссылки в исходном порядке, в том числе со скрытых фильтром страниц. По умолчанию остаётся первое вхождение каждой ссылки. Если повторы важны, включите **Оставить повторы**.

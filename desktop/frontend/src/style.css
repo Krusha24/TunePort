@@ -800,6 +800,23 @@ button.dashboardLink {
 .guide code {
   user-select: text;
 }
+.setup .config { margin: 6px 0; }
+.setup .config input { width: 100%; background: var(--bg); }
+.setup .remember, .callback { display: flex; align-items: center; gap: 8px; }
+.setup .callback code { overflow-wrap: anywhere; color: var(--ink); }
+.setup .callback button { color: var(--accent); }
+.setup ol { margin-block: 10px 14px; }
+.setup small { display: block; line-height: 1.4; }
+@media (max-height: 650px) {
+  .modal:has(.setup) { width: min(570px, 94%); padding: 14px 20px; }
+  .setup { font-size: 13px; line-height: 1.35; }
+  .setup h2 { margin: 0; }
+  .setup li { margin-bottom: 6px; }
+  .setup ol { margin-block: 6px 8px; }
+  .setup .config { margin: 4px 0; }
+  .setup .row { margin-top: 6px; }
+}
+.searchHint { flex-basis: 100%; line-height: 1.45; }
 .guide > .primary {
   display: flex;
   margin-left: auto;
@@ -1493,6 +1510,8 @@ select {
   text-align: left;
   color: var(--ink);
 }
+.now .name strong, .now .name small { white-space: normal; overflow-wrap: anywhere; }
+.searchNumbers span { font-size: 13px; font-weight: 500; color: var(--ink); }
 .searchNumbers, .matchStats {
   display: flex;
   justify-content: space-between;
@@ -1560,7 +1579,7 @@ select {
   align-items: center;
   justify-content: space-between;
 }
-.receiptTotal span, .receiptGroup button:last-child {
+.receiptTotal span, .receiptGroup > button:last-child {
   color: var(--accent);
 }
 .receiptSelection progress {
@@ -1574,7 +1593,9 @@ select {
 }
 .receiptGroup {
   border-top: 1px solid var(--line);
+  flex-wrap: wrap;
 }
+.receiptGroup > div { display: grid; justify-items: start; }
 .receiptGroup button {
   padding: 10px 0;
   font-size: 13px;

@@ -230,6 +230,58 @@ function Route({
   )
 }
 
+const callbackURL = 'http://127.0.0.1:8888/callback'
+const validClient = (id: string) => /^[0-9a-f]{32}$/i.test(id)
+
+function SpotifySetup({ settings, back, submit }: {
+  settings: Settings
+  back: () => void
+  submit: (settings: Settings) => void
+}) {
+  const [id, setID] = useState(settings.ClientID)
+  const [remember, setRemember] = useState(!settings.SessionOnly)
+  const [copyStatus, setCopyStatus] = useState('')
+  async function copyAddress() {
+    try {
+      if (await window.runtime.ClipboardSetText(callbackURL) !== false) {
+        setCopyStatus(tr('Адрес скопирован'))
+        return
+      }
+    } catch { /* The address is also selectable. */ }
+    setCopyStatus(tr('Выделите адрес и нажмите Ctrl+C.'))
+  }
+  return <form className="setup" onSubmit={event => {
+    event.preventDefault()
+    if (validClient(id)) submit({...settings, ClientID: id, SessionOnly: !remember})
+  }}>
+    <h2>{tr('Подключение Spotify')}</h2>
+    <p>{tr('Для поиска по каталогу нужен Client ID — идентификатор приложения Spotify. В режиме Personal владельцу приложения нужен Premium.')}</p>
+    <ol>
+      <li>{tr('Откройте')} <button type="button" className="dashboardLink" onClick={() => window.runtime.BrowserOpenURL('https://developer.spotify.com/dashboard')}>Spotify Dashboard <ExternalLink /></button> {tr('и создайте приложение с доступом к Web API.')}</li>
+      <li>{tr('В поле Redirect URI укажите')}
+        <div className="callback"><code>{callbackURL}</code>
+          <button type="button" aria-label={tr('Скопировать адрес')} title={tr('Скопировать адрес')} onClick={copyAddress}><Copy /></button>
+        </div>
+        <small role="status">{copyStatus}</small>
+      </li>
+      <li><label htmlFor="setupID">{tr('Сохраните приложение и вставьте его Client ID.')}</label>
+        <div className="config">
+          <input id="setupID" value={id} autoComplete="off" spellCheck={false} aria-describedby="setupHint"
+            aria-invalid={!!id && !validClient(id)} placeholder={tr('Введите Client ID')} onChange={e => setID(e.target.value.trim())} />
+        </div>
+        <small id="setupHint" className={id && !validClient(id) ? 'outstanding' : ''}>{tr('Введите Client ID, не Client Secret. Формат: 32 символа, цифры и буквы A–F.')}</small>
+      </li>
+    </ol>
+    <label className="remember"><input type="checkbox" checked={remember} onChange={e => setRemember(e.target.checked)} />
+      {tr('Запоминать вход на этом компьютере')}</label>
+    <p>{tr('Можно продолжить без Client ID. На шаге «Треки» выберите «Без входа» и проверьте найденные ссылки вручную.')}</p>
+    <div className="row">
+      <button type="button" onClick={back}>{tr('Назад')}</button>
+      <button type="submit" className="primary" disabled={!validClient(id)}>{tr('Подключить Spotify')}<ArrowRight /></button>
+    </div>
+  </form>
+}
+
 const searching = 'spotify-search'
 const initialSearch = {
   Index: -1, Auto: 0, Review: 0, Missing: 0, Calls: 0, Hits: 0, Seconds: 0, Refining: false,
@@ -303,7 +355,7 @@ function SearchProgress({ stats, tracks, wait, budget, budgetReached, paused, re
       <progress aria-label={tr('Обработано треков')} value={done} max={Math.max(1, tracks.length)} />
       <div className="searchNumbers">
         <strong>{number(done)} {tr('из')} {number(tracks.length)}</strong>
-        {!paused && !waiting && <small>{stats.Seconds > 0 ? tr('Осталось {0}', eta) : tr('Оцениваем время…')}</small>}
+        {!paused && !waiting && <span>{stats.Seconds > 0 ? tr('Осталось {0}', eta) : tr('Оцениваем время…')}</span>}
         <strong>{done && !percent ? '<1' : percent}%</strong>
       </div>
       <div className="matchStats">
@@ -312,6 +364,7 @@ function SearchProgress({ stats, tracks, wait, budget, budgetReached, paused, re
         <div><strong>{number(stats.Missing)}</strong>{tr('Не найдены')}</div>
       </div>
       <div className="searchDetails">
+        {!paused && !waiting && !failure && <small>{tr('После поиска вы сможете проверить версии до переноса.')}</small>}
         <small title={tr('Лимит на один запуск задаётся в настройках TunePort')}>
           {tr('Запросы:')} {number(stats.Calls)} {tr('из')} {number(budget)} {tr('· Из кэша:')} {number(stats.Hits)}
         </small>
@@ -678,7 +731,7 @@ function App() {
   }
   const [savedValues, setSavedValues] = useState(defaults)
   const changed = (Object.keys(defaults) as (keyof Settings)[]).some(key => s[key] !== savedValues[key])
-  const invalidClient = !!s.ClientID && !/^[0-9a-f]{32}$/i.test(s.ClientID)
+  const invalidClient = !!s.ClientID && !validClient(s.ClientID)
   const [dialog, setDialog] = useState(''),
     [reviewFilter, setReviewFilter] = useState('all')
   const opener = useRef<HTMLElement | null>(null)
@@ -930,21 +983,26 @@ function App() {
       document.getElementById('client')?.focus()
       return
     }
-    if (!validBudget(s.Budget)) {
+    if (!s.ClientID.trim()) {
+      confirm('setup')
+      return
+    }
+    signIn(s)
+  }
+  function signIn(settings: Settings) {
+    if (!validBudget(settings.Budget)) {
+      confirm('')
       go(3)
       setSettingsTab(1)
       warn(tr('Проверьте лимит запросов в расширенных настройках.'))
       return
     }
-    if (!s.ClientID.trim()) {
-      confirm('setup')
-      return
-    }
     run(tr('Подтвердите вход в браузере'), async signal => {
-      await api.SaveSettings(s)
-      setSavedValues(s)
+      await api.SaveSettings(settings)
+      setS(settings)
+      setSavedValues(settings)
       if (signal.aborted) throw 'context canceled'
-      const name = await api.Connect(s.ClientID)
+      const name = await api.Connect(settings.ClientID)
       login(name)
       setRestoreError('')
       const job = state?.JobID || (state?.saved?.Source && state.saved.ID)
@@ -1018,15 +1076,12 @@ function App() {
   const selectionLabel = selectedPercent > 0 && selectedPercent < 0.1 ? `<${number(0.1)}%` :
     selectedPercent < 100 && selectedPercent > 99.9 ? `>${number(99.9)}%` :
     `${selectedPercent.toLocaleString(locale, { maximumFractionDigits: 1 })}%`
-  function returnToReview(group?: 'undecided' | 'missing') {
+  function returnToReview(group?: 'undecided' | 'missing' | 'todo' | 'skipped') {
     finish(null)
     setCopied(0)
     setRecopied(false)
     setExportPath('')
-    if (group) {
-      resetList()
-      setReviewFilter(group)
-    }
+    if (group) reviewGroup(group)
   }
   const needsLogin = !!(state?.offline && state.saved?.Source && !state.saved.Resume && pending)
   const [quotaUntil, setQuotaUntil] = useState(0)
@@ -1270,6 +1325,7 @@ function App() {
   const checking = reviewing
   const showingList = page === 1 || (page === 0 && (step === 1 || checking) && !summary)
   const inLibrary = showingList && !checking
+  const suggestFree = !account && !s.ClientID && !restoring
   const unavailableCount = useMemo(() => source.filter(unavailable).length, [source])
   const minutes = useMemo(() => Math.floor(source.reduce((sum, t) =>
     sum + (t.durationMs > 0 ? t.durationMs : 0), 0) / 60000), [source])
@@ -1740,7 +1796,7 @@ function App() {
                 <div className="homeHint" role="status">
                   {loadingCollection ? tr('Проверяем сохранённую коллекцию…') : source.length ?
                     tr('Коллекция готова. Выберите треки для переноса или загрузите другую коллекцию.') :
-                    tr('Загрузите плейлист или «Мне нравится» из Яндекс Музыки без входа в Spotify.')}
+                    tr('Начните с открытого плейлиста или архива «Мне нравится». Затем выберите треки, проверьте версии и скопируйте ссылки в Spotify.')}
                 </div>
                 <Route count={source.length} account={account} connect={connect} restoring={restoring} />
                 <div className="tabs">
@@ -1874,16 +1930,17 @@ function App() {
                         title={tr('Основные запросы без учёта кэша. Загрузка альбомов и уточнения тоже расходуют лимит.')}>
                         {tr('Запросов: до')} {number(primaryQueries)} {tr('· Лимит:')} {number(s.Budget)}
                       </span>}
+                      {!account && !restoring && <span className="searchHint">{tr('«Без входа» найдёт часть ссылок без настройки. Для поиска по всему каталогу подключите Spotify.')}</span>}
                     </div>
                     {chooseList}
                     <footer className="libraryActions">
                       <button onClick={() => next(0)}>
                         <ChevronLeft />{tr('К импорту')}
                       </button>
-                      <button className="soft" disabled={!picked.size} onClick={() => confirm('free')}>
+                      <button className={suggestFree ? 'primary' : 'soft'} disabled={!picked.size} onClick={() => confirm('free')}>
                         {tr('Без входа')}
                       </button>
-                      <button className="primary" disabled={!picked.size || restoring} onClick={account ? start : connect}>
+                      <button className={suggestFree ? 'soft' : 'primary'} disabled={!picked.size || restoring} onClick={account ? start : connect}>
                         {restoring ? tr('Проверяем вход…') : account ? tr('Найти в Spotify') : tr('Подключить Spotify')}
                         <ArrowRight />
                       </button>
@@ -2035,16 +2092,20 @@ function App() {
                   <small>{tr('Автовыбор:')} {number(autoPicked)} {tr('· Вручную:')} {number(accepted.length - autoPicked - bulkCount)}
                     {!!bulkCount && tr(' · Массовый выбор: {0}', number(bulkCount))}
                     {accepted.length > chosen && tr(' · С учётом повторов')}</small>
-                  {([['undecided', tr('Вариант не выбран'), undecided], ['missing', tr('Без вариантов'), missing]] as const)
-                    .map(([group, label, count]) => count > 0 && (
-                      <div className="receiptGroup" key={group}>
-                        <button onClick={() => returnToReview(group)} title={tr('Открыть список на экране проверки')}>
-                          {label} · {number(count)}<ChevronRight />
-                        </button>
-                        <button aria-label={tr('Сохранить JSON: {0}', label)} title={tr('Сохранить для повторного поиска')}
-                          onClick={() => output(group)}><Download />JSON</button>
-                      </div>
-                    ))}
+                  {!!undecided && <div className="receiptGroup">
+                    <div>
+                      {!!toReview && <button onClick={() => returnToReview('todo')}>{tr('Проверить по очереди')} · {number(toReview)}<ChevronRight /></button>}
+                      {undecided > toReview && <button onClick={() => returnToReview('skipped')}>{tr('Пропущено вручную')} · {number(undecided - toReview)}<ChevronRight /></button>}
+                    </div>
+                    <button title={tr('Сохранить все треки без выбора, включая пропущенные')} onClick={() => output('undecided')}><Download />{tr('Все без выбора · JSON')}</button>
+                  </div>}
+                  {!!missing && <div className="receiptGroup">
+                    <button onClick={() => returnToReview('missing')} title={tr('Открыть список на экране проверки')}>
+                      {tr('Без вариантов')} · {number(missing)}<ChevronRight />
+                    </button>
+                    <button aria-label={tr('Сохранить JSON: {0}', tr('Без вариантов'))} title={tr('Сохранить для повторного поиска')}
+                      onClick={() => output('missing')}><Download />JSON</button>
+                  </div>}
                 </section>
                 {pending > 0 && <p className="outstanding">{tr('Поиск не завершён. Осталось треков:')} {number(pending)}.
                   {!state.offline && tr(' Вернитесь к проверке, чтобы продолжить.')}</p>}
@@ -2237,7 +2298,7 @@ function App() {
                       <button type="submit" className="soft" disabled={!s.ClientID || invalidClient}><Plus />{tr('Подключить')}</button>
                     </form>
                     <small id="clientHelp" className={invalidClient ? 'outstanding' : ''}>{tr('Введите Client ID, не Client Secret. Формат: 32 символа, цифры и буквы A–F.')}</small>
-                    <small>{tr('Адрес перенаправления:')} <code>http://127.0.0.1:8888/callback</code></small>
+                    <small>{tr('Адрес перенаправления:')} <code>{callbackURL}</code></small>
                     <label className="remember">
                       <input type="checkbox" checked={!s.SessionOnly}
                         onChange={e => update({ SessionOnly: !e.target.checked })} />
@@ -2421,24 +2482,7 @@ function App() {
                     <li><b>{tr('Для «Любимых»:')}</b> {tr('Если доступна кнопка «В „Любимые“», нажмите её и подтвердите добавление в аккаунт Spotify.')}</li>
                   </ol>
                   <button autoFocus className="primary" onClick={() => confirm('')}>{tr('Понятно')}</button>
-                </> : <>
-                  <h2>{tr('Подключение Spotify')}</h2>
-                  <p>{tr('Для поиска по каталогу нужен Client ID — идентификатор приложения Spotify. В режиме Personal владельцу приложения нужен Premium.')}</p>
-                  <ol>
-                    <li>{tr('Откройте')} <button className="dashboardLink" onClick={() => window.runtime.BrowserOpenURL('https://developer.spotify.com/dashboard')}>Spotify Dashboard <ExternalLink /></button> {tr('и создайте приложение с доступом к Web API.')}</li>
-                    <li>{tr('В поле Redirect URI укажите')} <code>http://127.0.0.1:8888/callback</code></li>
-                    <li>{tr('Скопируйте Client ID в настройки TunePort и нажмите «Подключить». Client Secret не нужен.')}</li>
-                  </ol>
-                  <p>{tr('Можно продолжить без Client ID. На шаге «Треки» выберите «Без входа» и проверьте найденные ссылки вручную.')}</p>
-                  <div className="row">
-                    <button autoFocus onClick={() => confirm('')}>{tr('Назад')}</button>
-                    <button className="primary" onClick={() => {
-                      confirm('')
-                      go(3)
-                      requestAnimationFrame(() => document.getElementById('client')?.focus())
-                    }}>{tr('К настройкам')}</button>
-                  </div>
-                </>}
+                </> : <SpotifySetup settings={s} back={() => confirm('')} submit={signIn} />}
               </div>
             ) : dialog === 'bulk' ? (
               <BulkReview rows={results} choices={choices} marks={marks}

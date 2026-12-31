@@ -136,6 +136,7 @@ declare global {
       WindowIsMaximised(): Promise<boolean>
       Quit(): void
       ClipboardGetText(): Promise<string>
+      ClipboardSetText(text: string): Promise<boolean>
       BrowserOpenURL(url: string): void
     }
   }

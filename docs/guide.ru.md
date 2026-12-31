@@ -65,9 +65,12 @@ Get-FileHash .\TunePort.exe -Algorithm SHA256
 
 ## Какой поиск выбрать
 
-**Чтобы найти больше треков, рекомендуем подключить Spotify.** Укажите Client ID
-из [Spotify Developer Dashboard](https://developer.spotify.com/dashboard) в настройках
-TunePort и войдите в аккаунт. В режиме Personal владельцу приложения нужен
+**Чтобы найти больше треков, рекомендуем подключить Spotify.** Нажмите
+**Подключить Spotify**. Создайте приложение с доступом к Web API в
+[Spotify Developer Dashboard](https://developer.spotify.com/dashboard).
+Скопируйте адрес для Redirect URI из окна TunePort, сохраните приложение
+и вставьте его Client ID в том же окне TunePort. Client Secret не нужен.
+Подтвердите вход в браузере. В режиме Personal владельцу приложения нужен
 Premium. Spotify ограничивает число запросов, поэтому большой список иногда
 приходится обрабатывать в несколько запусков.
 
@@ -403,7 +406,7 @@ go build -trimpath -tags desktop,production -ldflags "-H windowsgui -s -w" -o di
 Для повторной проверки распакованного комплекта укажите папку и версию:
 
 ```powershell
-.\scripts\verify-windows.ps1 -Directory .\dist\0.9.0 -Version '0.9.0' -IncludeSource
+.\scripts\verify-windows.ps1 -Directory .\dist\0.9.1 -Version '0.9.1' -IncludeSource
 ```
 
 Скрипт сверяет SHA-256 четырёх файлов, состав portable-архива и совпадение

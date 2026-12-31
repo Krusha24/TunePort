@@ -16,12 +16,12 @@ if (!['go.mod', 'desktop/main.go', 'desktop/frontend/package.json', 'LICENSE'].e
 const ignored = new Set(git('ls-files', '-z', '--cached', '--ignored', '--exclude-standard'))
 // Only allow the reviewed demo screenshots, never arbitrary local captures.
 const screenshots = new Map([
-  ['docs/images/start-ru.png', 'df2c703bd304539e4cf99caf42d5f84f94ce69db1e9a2b93c640771a168cd888'],
-  ['docs/images/start-en.png', '7f97a85e00292ff3bf84002b7c3f83f6586036cca28f63bdd284f8460acb0f30'],
-  ['docs/images/tracks-ru.png', 'd62445d133a5fbf39e889521b64818ec2410ba75faeae0a9b01018c1ea93aa70'],
-  ['docs/images/tracks-en.png', 'f7f1e2b68bf4cc835c933258cdee82bc7868e4d8d9d4131641449fc199ec4c9e'],
-  ['docs/images/review-ru.png', 'ab3aa8e828f4b6ae565c63156784a4d4e03aee11f2b7dc576a0512066eef254b'],
-  ['docs/images/review-en.png', '7c19d7599db5099aa3feab895c47b173b42ef9dc38ee43383f0a998cf2192a26'],
+  ['docs/images/start-ru.png', '7cbaf2ee99de627d7f4acd68a80ffba404f6888a254e4e36a09e44e1c8d2fc5f'],
+  ['docs/images/start-en.png', 'c3949acbeb9eef8bc5212581f230faa402b9615c5232594f8296ebb53192a661'],
+  ['docs/images/tracks-ru.png', 'ed6dbfa1323d6ab2d48de9eb4e69e2c1732610e73be59361be4840d7a65917f4'],
+  ['docs/images/tracks-en.png', '50113fc3f02a3ec2bd5342f04aa8ff1f99d43407c786a416f491aabbd1487473'],
+  ['docs/images/review-ru.png', '01b1dfc7ac89b899aa9dac6387e04c6c5353c25c679ea3b71c34863e96c0a742'],
+  ['docs/images/review-en.png', 'a5da664d7b7f38ab1a0bac6f5cde916966d7cadf0a38599113b44be222ec0a05'],
 ])
 const rules = {
   'private key': /-----BEGIN [\w ]*PRIVATE KEY-----/,

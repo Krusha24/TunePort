@@ -1,12 +1,12 @@
 <p align="center"><img src="desktop/frontend/public/tuneport.png" width="72" alt=""></p>
 <h1 align="center">TunePort</h1>
 <p align="center"><strong>Move playlists and liked tracks from Yandex Music to Spotify</strong></p>
-<p align="center">Windows 10/11 x64 · 0.9.0 · Public beta · <a href="README.md">Русский</a></p>
+<p align="center">Windows 10/11 x64 · 0.9.1 · Public beta · <a href="README.md">Русский</a></p>
 
 <p align="center">
-  <a href="https://github.com/Krusha24/TunePort/releases/download/v0.9.0/TunePort-0.9.0-windows-x64-setup.exe"><strong>Download installer</strong></a>
-  &nbsp; · &nbsp; <a href="https://github.com/Krusha24/TunePort/releases/download/v0.9.0/TunePort-0.9.0-windows-x64-portable.zip">Portable ZIP</a>
-  &nbsp; · &nbsp; <a href="https://github.com/Krusha24/TunePort/releases/tag/v0.9.0">All files and SHA-256</a>
+  <a href="https://github.com/Krusha24/TunePort/releases/download/v0.9.1/TunePort-0.9.1-windows-x64-setup.exe"><strong>Download installer</strong></a>
+  &nbsp; · &nbsp; <a href="https://github.com/Krusha24/TunePort/releases/download/v0.9.1/TunePort-0.9.1-windows-x64-portable.zip">Portable ZIP</a>
+  &nbsp; · &nbsp; <a href="https://github.com/Krusha24/TunePort/releases/tag/v0.9.1">All files and SHA-256</a>
 </p>
 
 TunePort finds tracks on Spotify and lets you check the recording before adding it. Keep the studio version, choose a remix or skip a track. You can start for free without Spotify Premium or developer credentials.
@@ -17,7 +17,7 @@ TunePort finds tracks on Spotify and lets you check the recording before adding 
 
 1. **Load your music.** Paste a public Yandex Music playlist link, or open **Liked tracks** and select your Yandex ID archive.
 2. **Pick a few tracks.** Choose **No sign-in → Find links**.
-3. **Review the matches.** Open links in Spotify and confirm the recordings you want. Try **Check Kworb** for missing tracks or paste a Spotify track link yourself.
+3. **Review the matches.** Click **Review one by one**. Open links in Spotify and confirm the recordings you want. Try **Check Kworb** for missing tracks or paste a Spotify track link yourself.
 4. **Paste into Spotify.** Click **Copy links**. Open an empty playlist in Spotify for Windows, click outside the search box and press **Ctrl+V**.
 
 TunePort copies confirmed links in their original order, including tracks hidden by filters. By default, it keeps the first occurrence of each link. Enable **Keep duplicates** to include repeats.
@@ -47,11 +47,11 @@ Connect Spotify to compare artist, album and duration side by side. The screensh
 
 **Install.** Run the installer or extract the ZIP and open `TunePort.exe`. Both editions share the same Windows profile. TunePort uses [Microsoft Edge WebView2](https://developer.microsoft.com/microsoft-edge/webview2/). Choose **Settings → Language → English** to switch languages.
 
-**Verify a download.** The binaries are unsigned. Windows may display a SmartScreen warning. In PowerShell, run `Get-FileHash .\TunePort-0.9.0-windows-x64-setup.exe -Algorithm SHA256` and compare the result with the matching line in `SHA256SUMS.txt` on the release page. For the ZIP, substitute its filename.
+**Verify a download.** The binaries are unsigned. Windows may display a SmartScreen warning. In PowerShell, run `Get-FileHash .\TunePort-0.9.1-windows-x64-setup.exe -Algorithm SHA256` and compare the result with the matching line in `SHA256SUMS.txt` on the release page. For the ZIP, substitute its filename.
 
 **Import liked tracks.** Request a Music data export from Yandex ID. Supply the `.zip` or `.7z` archive and its password in TunePort. Only `music/likes.json` is read. TunePort looks up track IDs online. It shows the newest likes first and keeps the most recent occurrence of each ID by default. An import replaces the current local collection.
 
-**Connect Spotify (optional).** Create an app in the [Spotify Developer Dashboard](https://developer.spotify.com/dashboard) with `http://127.0.0.1:8888/callback` as the redirect URI. Enter its Client ID, never its secret, in TunePort settings. Sign in through your browser and check the result in TunePort.
+**Connect Spotify (optional).** Click **Connect Spotify**. Create an app in the [Spotify Developer Dashboard](https://developer.spotify.com/dashboard) with `http://127.0.0.1:8888/callback` as the redirect URI. Enter its Client ID, never its secret, in the same TunePort dialog. Sign in through your browser and check the result in TunePort.
 
 **HTTP 403.** Check service availability in your region, the Spotify account in your default browser, the Client ID and the app's user permissions. A browser-only VPN does not usually cover TunePort's own requests.
 

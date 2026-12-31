@@ -1,4 +1,13 @@
 export const english = {
+  "Адрес скопирован": "Address copied",
+  "Выделите адрес и нажмите Ctrl+C.": "Select the address and press Ctrl+C.",
+  "Скопировать адрес": "Copy address",
+  "Сохраните приложение и вставьте его Client ID.": "Save the app and paste its Client ID here.",
+  "После поиска вы сможете проверить версии до переноса.": "You can review the matches before transferring any tracks.",
+  "Начните с открытого плейлиста или архива «Мне нравится». Затем выберите треки, проверьте версии и скопируйте ссылки в Spotify.": "Start with a public playlist or a liked tracks archive. Then select tracks, review matches and copy the links into Spotify.",
+  "«Без входа» найдёт часть ссылок без настройки. Для поиска по всему каталогу подключите Spotify.": "No sign-in finds some links without setup. Connect Spotify to search its full catalog.",
+  "Сохранить все треки без выбора, включая пропущенные": "Save all unselected tracks, including skipped tracks",
+  "Все без выбора · JSON": "All unselected · JSON",
   "Слева — оригинал из Яндекса. Выберите подходящую версию Spotify справа.": "The original is on the left. Choose a matching Spotify version on the right.",
   "Осталось проверить: {0}": "Left to review: {0}",
   "Выбрать №{0}": "Select #{0}",
