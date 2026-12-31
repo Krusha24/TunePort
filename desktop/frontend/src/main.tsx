@@ -43,7 +43,7 @@ import '@fontsource-variable/inter'
 import './style.css'
 import { version } from '../package.json'
 import { BulkReview, undoable } from './BulkReview'
-import type { ReviewMark } from './api'
+import type { Candidate, ReviewMark } from './api'
 import { changeLanguage, collator, language, locale, message, preference, tr, type Language } from './i18n'
 
 const defaults: Settings = {
@@ -354,39 +354,59 @@ function releaseDate(date?: string) {
   return language === 'en' ? date : date.split('-').reverse().join('.')
 }
 
-function Comparison({ result, chosen, decide, close }: {
+function VersionInfo({ candidate, index, source }: { candidate: Candidate; index: number; source?: Source }) {
+  const { track, origin } = candidate
+  const artists = track.artists?.map(a => a.name).join(', ')
+  const date = releaseDate(track.album?.release_date)
+  const details = [date, track.duration_ms ? duration(track.duration_ms) : '', origin === 'Kworb' ? 'Kworb' : ''].filter(Boolean).join(' · ')
+  const delta = source?.durationMs && track.duration_ms ? Math.round((track.duration_ms - source.durationMs) / 1000) : 0
+  const difference = (value?: string, original?: string) =>
+    value && original && value.toLowerCase() !== original.toLowerCase() ? 'different' : undefined
+  if (origin === 'ListenBrainz' || origin === 'pasted') return <span className="versionInfo">
+    <strong>{origin === 'pasted' ? tr('Ссылка {0} · Вручную', index + 1) : tr('Ссылка {0} · ListenBrainz', index + 1)}</strong>
+    <small>{origin === 'pasted' ? tr('Ссылка не проверена') : tr('Название и исполнитель неизвестны')}</small>
+  </span>
+  return <span className="versionInfo">
+    <strong className={difference(track.name, source?.title)}>{track.name}</strong>
+    <span className={difference(artists, source?.artist)}>{artists}</span>
+    <small>
+      <span className={difference(track.album?.name, source?.album)}>{track.album?.name}</span>
+      {track.album?.name && details && ' · '}{details}
+      {!!delta && <span className="different">{tr(' ({0}{1} с)', delta > 0 ? '+' : '−', Math.abs(delta))}</span>}
+    </small>
+  </span>
+}
+
+function Comparison({ result, chosen, decide, remaining, exitQueue }: {
   result: Result
   chosen: string
   decide: (id: string) => void
-  close: () => void
+  remaining: number
+  exitQueue: () => void
 }) {
   const variants = result.candidates || []
   const [index, preview] = useState(Math.max(0, variants.findIndex(c => c.track.id === chosen)))
   const panel = useRef<HTMLDivElement>(null)
   useEffect(() => {
     panel.current?.focus({ preventScroll: true })
-    panel.current?.scrollIntoView({ block: window.innerHeight < 620 ? 'start' : 'center' })
+    const active = panel.current?.querySelector<HTMLElement>('.variant.active')
+    if (active?.parentElement) active.parentElement.scrollTop = active.offsetTop - active.parentElement.offsetTop
+    panel.current?.scrollIntoView({ block: 'start' })
   }, [])
   const c = variants[index]
   const t = result.source
   const v = c?.track
-  const fields = [
-    [tr('Название'), t.title, c?.origin === 'pasted' ? tr('Ссылка вручную') : v?.name],
-    [tr('Исполнитель'), t.artist, v?.artists?.map(a => a.name).join(', ')],
-    [tr('Альбом'), t.album, v?.album.name],
-    [tr('Длительность'), duration(t.durationMs), duration(v?.duration_ms)],
-  ]
-  const delta = t.durationMs && v?.duration_ms ? Math.round((v.duration_ms - t.durationMs) / 1000) : 0
   const move = (step: number) => {
-    preview(n => Math.max(0, Math.min(variants.length - 1, n + step)))
+    const next = Math.max(0, Math.min(variants.length - 1, index + step))
+    preview(next)
     panel.current?.focus({ preventScroll: true })
+    panel.current?.querySelectorAll('.variant')[next]?.scrollIntoView({block:'nearest'})
   }
   return (
     <div className="comparison" ref={panel} tabIndex={-1} aria-label={tr('Сравнение записей')}
       onKeyDown={e => {
         if (e.altKey || e.ctrlKey || e.metaKey || e.repeat) return
-        if (e.key === 'Escape') close()
-        else if (e.key === 'ArrowLeft' && c) move(-1)
+        if (e.key === 'ArrowLeft' && c) move(-1)
         else if (e.key === 'ArrowRight' && c) move(1)
         else if (e.target !== e.currentTarget) return
         else if (e.key === 'Enter' && c) decide(v.id)
@@ -394,38 +414,42 @@ function Comparison({ result, chosen, decide, close }: {
         else return
         e.preventDefault()
       }}>
+      {remaining > 0 && <div className="queueProgress row">
+        <small role="status">{tr('Осталось проверить: {0}', number(remaining))}</small>
+        <button onClick={exitQueue}>{tr('Показать все треки')}</button>
+      </div>}
       <div className="versionNav">
-        <strong><Mark />{tr('Яндекс Музыка')}</strong>
-        <strong><Mark spotify />Spotify</strong>
-        {variants.length > 1 && <div className="row">
-          <button aria-label={tr('Предыдущая версия')} disabled={!index} onClick={() => move(-1)}><ChevronLeft /></button>
-          {index + 1} / {variants.length}
-          <button aria-label={tr('Следующая версия')} disabled={index === variants.length - 1} onClick={() => move(1)}><ChevronRight /></button>
-        </div>}
-      </div>
-      {c?.origin === 'ListenBrainz' ? (
-        <div className="diff linkPreview">
-          <div>{t.title}<small>{t.artist} · {duration(t.durationMs)}</small></div>
-          <div>{tr('Ссылка')} {index + 1} {tr('из')} {variants.length}<small>{tr('Название и исполнитель неизвестны')}</small></div>
-        </div>
-      ) : fields.map(([label, left, right]) => (
-        <div className="diff" key={label}>
-          <div><small>{label}</small>{left || '—'}</div>
-          <div className={left && right && left !== '—' && right !== '—' && left.toLowerCase() !== right.toLowerCase() ? 'different' : ''}>
-            <small>{label}</small>{right || '—'}
-            {label === tr('Альбом') && releaseDate(v?.album.release_date) &&
-              <small>{tr('Дата релиза:')} {releaseDate(v?.album.release_date)}</small>}
-            {label === tr('Длительность') && !!delta && tr(' ({0}{1} с)', delta > 0 ? '+' : '−', Math.abs(delta))}
+        <div>
+          <strong><Mark />{tr('Яндекс Музыка')}</strong>
+          <div className="versionInfo original">
+            <strong>{t.title || tr('Без названия')}</strong>
+            <span>{t.artist}</span>
+            <small>{[t.album, duration(t.durationMs)].filter(Boolean).join(' · ')}</small>
           </div>
         </div>
-      ))}
+        <div>
+          <strong><Mark spotify />Spotify · {variants.length}</strong>
+          <div className="variants">
+            {variants.map((item, n) => <div key={item.track.id} className={'variant' + (n === index ? ' active' : '')}>
+              <button className="inspect" aria-pressed={n === index} onClick={() => move(n - index)}>
+                <span className="versionNumber">{n + 1}{item.track.id === chosen && <Check aria-label={tr('Выбрано')} />}</span>
+                <VersionInfo candidate={item} index={n} source={t} />
+              </button>
+              <button title={tr('Открыть в Spotify')} aria-label={tr('Открыть в Spotify') + ` · ${n + 1}`}
+                onClick={() => api.OpenTrack(item.track.id)}><ExternalLink /></button>
+            </div>)}
+          </div>
+        </div>
+      </div>
       <small className="reason">{c?.origin === 'ListenBrainz' ? tr('Откройте ссылку в Spotify и сравните запись с оригиналом из Яндекса.') :
         c?.origin === 'pasted' ? tr('Ссылка не проверена') : c?.origin === 'Kworb' ? message(result.note) :
         c?.rating.Reasons?.map(message).join(' · ') || message(result.note) || (!c ? tr('Нет вариантов. Найдите трек и вставьте ссылку ниже.') :
           result.status === 'auto' && !index ? tr('Уверенное совпадение') : tr('Проверьте версию записи'))}</small>
       <div className="decision row">
-        {c && <button className="soft" onClick={() => decide(v.id)}><Check />{v.id === chosen ? tr('Уже выбран') : tr('Выбрать')} · Enter</button>}
-        {c && <button title={tr('Открыть вариант')} onClick={() => api.OpenTrack(v.id)}><ExternalLink />{(c.origin === 'ListenBrainz' || c.origin === 'Kworb') && tr('Проверить в Spotify')}</button>}
+        {c && <button className="primary" onClick={() => decide(v.id)}><Check />{v.id === chosen ? tr('Уже выбран') :
+          variants.length > 1 ? tr('Выбрать №{0}', index + 1) : tr('Выбрать')} · Enter</button>}
+        {c && (c.origin === 'ListenBrainz' || c.origin === 'Kworb' || c.origin === 'pasted') &&
+          <button onClick={() => api.OpenTrack(v.id)}><ExternalLink />{tr('Проверить в Spotify')}</button>}
         <button onClick={() => decide('')}>{chosen ? tr('Снять выбор') : tr('Пропустить')} · Del</button>
       </div>
     </div>
@@ -589,7 +613,7 @@ function App() {
   const writingReview = useRef(false)
   const unsaved = useRef<null | (() => Promise<void>)>(null)
   const revision = useRef(0)
-  const pendingPaste = useRef<null | { index: number; choices: string[]; marks: ReviewMark[]; duplicates: boolean }>(null)
+  const pendingPaste = useRef<null | { index: number; choices: string[]; marks: ReviewMark[]; duplicates: boolean; detached: boolean }>(null)
   const [pasting, setPasting] = useState(false)
   const operation = useRef<AbortController | null>(null)
   const [saveError, setSaveError] = useState('')
@@ -973,6 +997,8 @@ function App() {
   ), [state?.Rows, choices])
   const missing = categories.filter(c => c === 'missing').length
   const undecided = categories.filter(c => c === 'undecided').length
+  const needsChoice = useMemo(() => categories.map((kind, i) => kind === 'undecided' && marks[i] !== 'skip'), [categories, marks])
+  const toReview = useMemo(() => needsChoice.reduce((sum, needed) => sum + Number(needed), 0), [needsChoice])
   function findMissing() {
     run(tr('Дополняем список из чартов'), async () => {
       const rows = await api.FindMissing()
@@ -1119,7 +1145,7 @@ function App() {
   }
   async function paste(i: number) {
     if (pendingPaste.current) return
-    const snapshot = { index: i, choices, marks, duplicates }
+    const snapshot = { index: i, choices, marks, duplicates, detached: false }
     pendingPaste.current = snapshot
     setPasting(true)
     const token = ++revision.current
@@ -1136,9 +1162,12 @@ function App() {
       updated[i] = c.track.id
       if (nextMarks.length) nextMarks[i] = ''
       saveReview(updated, nextMarks, snapshot.duplicates)
-      setEdit(-1)
+      if (!snapshot.detached) finishChoice(i)
     } catch (e) {
-      if (token === revision.current) setLinkError(String(e))
+      if (token === revision.current) {
+        if (snapshot.detached) warn(String(e))
+        else setLinkError(String(e))
+      }
     } finally {
       pendingPaste.current = null
       setPasting(false)
@@ -1172,7 +1201,7 @@ function App() {
         const resume = reviewing && (state?.JobID || (saved?.Resume && saved.ID)) || ''
         const result = await api.Search(selected(), searchSettings, resume)
         choose(result.Choices || [])
-        setMarks(result.Marks || [])
+        setMarks(result.Marks?.length ? result.Marks : (result.Rows || []).map(r => r.status === 'skipped' ? 'skip' : ''))
         if (!resume) setDuplicates(!!s.KeepDuplicates)
         setState({ ...result, saved: saved?.Source ? {
           ...saved, ID: result.JobID || saved.ID, Resume: true,
@@ -1215,7 +1244,7 @@ function App() {
       Notice: partial ? tr('Поиск не завершён.') : '',
     })
     choose(Choices || [])
-    setMarks(Marks || Rows?.map(r => r.status === 'skipped' ? 'skip' : '') || [])
+    setMarks(Marks?.length ? Marks : Rows?.map(r => r.status === 'skipped' ? 'skip' : '') || [])
     setDuplicates(Duplicates)
     next(2)
   }
@@ -1281,12 +1310,15 @@ function App() {
             ? unavailable(t) : scopePick?.has(t.order) === (scope === 'selected'))))
     return filtered
   }, [showingList, checking, state?.Rows, sortedLibrary, query, scope, scopePick, provider])
+  const guided = reviewFilter === 'todo'
   const visible = useMemo(() => !checking || reviewFilter === 'all' ? matchingRows :
     matchingRows.filter(({i}) => {
+      if (guided) return needsChoice[i]
+      if (reviewFilter === 'skipped') return categories[i] === 'undecided' && marks[i] === 'skip'
       if (reviewFilter === 'found') return categories[i] === 'chosen' || categories[i] === 'undecided'
       if (reviewFilter === 'review') return !results[i].pending && results[i].status !== 'auto'
       return categories[i] === reviewFilter
-    }), [checking, matchingRows, reviewFilter, categories, state?.Rows])
+    }), [checking, matchingRows, reviewFilter, categories, state?.Rows, guided, needsChoice, marks])
   const scopeCounts = useMemo(() => {
     const counts = { chosen: 0, missing: 0, pending: 0, undecided: 0 }
     if (checking) for (const {i} of matchingRows) counts[categories[i]]++
@@ -1297,6 +1329,31 @@ function App() {
     visible.filter(({i}) => choices[i]).length) : 0
   const startAt = Math.min(offset, Math.max(0, Math.floor((visible.length - 1) / 40) * 40))
   const pageRows = checking ? visible.slice(startAt, startAt + 40) : []
+  function reviewGroup(group: string) {
+    revision.current++
+    resetList()
+    setReviewFilter(group)
+    setAddress('')
+    setLinkError('')
+    if (group === 'todo') setEdit(needsChoice.indexOf(true))
+    if (scroll.current) scroll.current.scrollTop = 0
+  }
+  function finishChoice(i: number) {
+    if (pendingPaste.current && pendingPaste.current.index !== i) pendingPaste.current.detached = true
+    setAddress('')
+    setLinkError('')
+    setEdit(-1)
+    if (!guided) return
+    // The current row leaves the queue on either selection or explicit skip.
+    const pos = visible.findIndex(row => row.i === i)
+    if (pos < 0 || visible.length === 1) {
+      if (scroll.current) scroll.current.scrollTop = 0
+      return
+    }
+    const next = (pos + 1) % visible.length
+    setEdit(visible[next].i)
+    paginate(Math.floor((next > pos ? next - 1 : next) / 40) * 40)
+  }
   function changePage(start:number,history=false) {
     if (history) {setDeleting(''); setHistoryOffset(start)}
     else {revision.current++; setEdit(-1); paginate(start)}
@@ -1333,18 +1390,19 @@ function App() {
           onKeyDown={e => { if (e.key === 'Escape') { filter(''); paginate(0) } }}
           value={query}
           onChange={(e) => {
+            if (checking) {revision.current++; setEdit(-1)}
             filter(e.target.value)
             paginate(0)
           }}
         />
         {query && (
-          <button aria-label={tr('Сбросить поиск')} onClick={() => { filter(''); paginate(0) }}>
+          <button aria-label={tr('Сбросить поиск')} onClick={() => { revision.current++; setEdit(-1); filter(''); paginate(0) }}>
             <X />
           </button>
         )}
         {checking && (listenHits + chartHits + pastedHits > 0) && (
           <select aria-label={tr('Источник вариантов')} value={provider}
-            onChange={e => {setProvider(e.target.value); setReviewFilter('all'); setEdit(-1); paginate(0)}}>
+            onChange={e => {revision.current++; setProvider(e.target.value); setReviewFilter('all'); setEdit(-1); paginate(0)}}>
             <option value="all">{tr('Все источники')}</option>
             {!!listenHits && <option value="ListenBrainz">ListenBrainz · {number(listenHits)}</option>}
             {!!chartHits && <option value="Kworb">Kworb · {number(chartHits)}</option>}
@@ -1374,8 +1432,10 @@ function App() {
       <div className="row tools">
         {checking ? (
           <select aria-label={tr('Варианты переноса')} value={reviewFilter}
-            onChange={e => {setReviewFilter(e.target.value);setEdit(-1);paginate(0)}}>
+            onChange={e => {revision.current++;setReviewFilter(e.target.value);setEdit(-1);paginate(0)}}>
             <option value="all">{tr('Все статусы ·')} {number(matchingRows.length)}</option>
+            <option value="todo">{tr('Нужно выбрать')}</option>
+            <option value="skipped">{tr('Пропущено вручную')}</option>
             <option value="found">{tr('С вариантами ·')} {number(scopedCount('chosen') + scopedCount('undecided'))}</option>
             <option value="undecided">{tr('Вариант не выбран ·')} {number(scopedCount('undecided'))}</option>
             {provider === 'all' && <option value="missing">{tr('Без вариантов ·')} {number(scopedCount('missing'))}</option>}
@@ -1425,9 +1485,9 @@ function App() {
         </>}
       </div>
       </div>
-      {!visible.length && <div className="empty">
-        <p>{tr('Нет подходящих записей')}</p>
-        <button className="soft" onClick={resetList}>{tr('Сбросить фильтры')}</button>
+      {!visible.length && <div className="empty" role="status">
+        <p>{guided && !toReview ? tr('Все варианты проверены') : tr('Нет подходящих записей')}</p>
+        <button className="soft" onClick={resetList}>{guided && !toReview ? tr('Показать все треки') : tr('Сбросить фильтры')}</button>
       </div>}
       {!checking && !!visible.length && <LibraryWindow key={JSON.stringify([query, sort, scope])}
         rows={visible} picked={picked} selection={selection} covers={covers} merge={setCovers} />}
@@ -1437,6 +1497,10 @@ function App() {
           previewLink = candidate || (freeResults ? r.candidates?.[0] : undefined),
           linksOnly = !r.pending && !!r.candidates?.length && r.candidates.every(c => c.origin === 'ListenBrainz')
         const toggleComparison = () => {
+          if (pendingPaste.current) {
+            if (pendingPaste.current.index === i) revision.current++
+            else pendingPaste.current.detached = true
+          }
           setAddress('')
           setLinkError('')
           setEdit(edit === i ? -1 : i)
@@ -1459,7 +1523,7 @@ function App() {
                     <ExternalLink />{tr('Открыть в Spotify')}
                   </button>
                   <button className="soft" aria-pressed={!!candidate}
-                    onClick={() => selectID(i, candidate ? '' : r.candidates![0].track.id)}>
+                    onClick={() => {selectID(i, candidate ? '' : r.candidates![0].track.id); finishChoice(i)}}>
                     {candidate ? tr('Снять выбор') : tr('Выбрать')}
                   </button>
                 </> : <button className="soft" aria-expanded={edit === i} onClick={toggleComparison}>
@@ -1467,28 +1531,18 @@ function App() {
                     tr('Проверить ссылки ({0})', r.candidates!.length)}
                 </button>}
               </div> : <>
-              <select
-                aria-label={tr('Версия Spotify: ') + t.title}
-                disabled={r.pending || !r.candidates?.length}
-                value={choices[i] || ''}
-                onChange={(e) => selectID(i, e.target.value)}
+              <button className="versionPicker"
+                aria-label={tr('Версия Spotify: ') + t.title + (candidate?.track.name ? ` · ${candidate.track.name}` : '')}
+                title={tr('Сравнить и изменить')}
+                aria-expanded={edit === i}
+                disabled={r.pending}
+                onClick={toggleComparison}
               >
-                <option value="">
-                  {r.pending ? tr('Ожидает уточнения') : !r.candidates?.length ? tr('Нет вариантов') :
-                    candidate ? tr('Снять выбор') : tr('Выбрать версию ({0})', r.candidates.length)}
-                </option>
-                  {r.candidates?.map((c, index) => (
-                    <option key={c.track.id} value={c.track.id}>
-                      {c.origin === 'ListenBrainz' ? tr('Ссылка {0} · ListenBrainz', index + 1) :
-                        c.origin === 'pasted' ? tr('Ссылка {0} · Вручную', index + 1) :
-                        c.origin === 'Kworb' ? `${index + 1}. ${c.track.artists?.[0]?.name} — ${c.track.name}` : <>
-                      {c.track.artists?.map((a) => a.name).join(', ')} — {c.track.name} ·{' '}
-                      {duration(c.track.duration_ms)} · {c.track.album.name}
-                      {releaseDate(c.track.album.release_date) && ` · ${releaseDate(c.track.album.release_date)}`}
-                      </>}
-                  </option>
-                ))}
-              </select>
+                {r.pending ? tr('Ожидает уточнения') : !r.candidates?.length ? tr('Найти вручную') :
+                  candidate ? <VersionInfo candidate={candidate} index={r.candidates.indexOf(candidate)} /> :
+                  tr('Выбрать версию ({0})', r.candidates.length)}
+                {!r.pending && <ChevronDown />}
+              </button>
               <button
                 title={tr('Открыть в Spotify')}
                 disabled={!previewLink}
@@ -1497,7 +1551,7 @@ function App() {
                 <ExternalLink />
               </button>
               </>}
-              <button
+              {linksOnly && r.candidates!.length === 1 && <button
                 disabled={r.pending}
                 title={tr('Сравнить и изменить')}
                 aria-label={tr('Проверить: ') + t.title}
@@ -1505,19 +1559,15 @@ function App() {
                 onClick={toggleComparison}
               >
                 <ChevronDown />
-              </button>
+              </button>}
             </div>
             {edit === i && (
               <div className="compare">
-                <Comparison key={choices[i]} result={r} chosen={choices[i]} close={() => { revision.current++; setEdit(-1) }}
+                <Comparison key={choices[i]} result={r} chosen={choices[i]} remaining={guided ? visible.length : 0}
+                  exitQueue={() => reviewGroup('all')}
                   decide={(id) => {
-                    selectID(i, id)
-                    const pos = visible.findIndex(row => row.i > i && !results[row.i].pending && results[row.i].status !== 'auto' && !choices[row.i] && marks[row.i] !== 'skip')
-                    setAddress('')
-                    setLinkError('')
-                    setEdit(pos < 0 ? -1 : visible[pos].i)
-                    const removed = (reviewFilter === 'undecided' && id) || (reviewFilter === 'chosen' && !id)
-                    if (pos >= 0) paginate(Math.floor((pos - (removed ? 1 : 0)) / 40) * 40)
+                    if (!id || id !== choices[i]) selectID(i, id)
+                    finishChoice(i)
                   }} />
                 <div className="row">
                   <button onClick={() => api.OpenSearch(i, false)}>Spotify ↗</button>
@@ -1558,13 +1608,8 @@ function App() {
               </div>
             )}
             {!!r.unavailable?.length && <small>{tr('Есть недоступные издания Spotify')}</small>}
-            {edit !== i && !candidate && r.status !== 'auto' && (!freeResults || !r.candidates?.length) && (
-              <small>
-                {message(r.note) ||
-                  (candidate || r.candidates?.[0])?.rating.Reasons?.map(message).join(' · ') ||
-                  tr('Требуется проверка')}
-              </small>
-            )}
+            {edit !== i && !candidate && !r.pending && marks[i] !== 'skip' && !r.candidates?.length &&
+              <small>{message(r.note) || tr('Нет вариантов')}</small>}
           </div>
         )
       })}
@@ -1849,12 +1894,6 @@ function App() {
             )}
             {checking && !summary && state && (
               <>
-                <div className="reviewMeta">
-                  <span>{tr('С вариантами:')} {number(accepted.length + undecided)} {tr('из')} {number(state.Complete + pending)}</span>
-                  {!!listenHits && <span>ListenBrainz: {number(listenHits)}</span>}
-                  {!!chartHits && <span>Kworb: {number(chartHits)}</span>}
-                  {!state.offline && <span>{tr('Запросы:')} {number(state.Calls)} {tr('· Кэш:')} {number(state.Hits)}</span>}
-                </div>
                 {state.Notice && (
                   <div className="resumeNotice">
                     {!!quotaUntil && (
@@ -1882,18 +1921,31 @@ function App() {
                   </div>
                 )}
                 {!!results.length && <>
-                <div className="reviewStats" aria-label={tr('Итоги поиска')}>
-                  <span>{tr('Выбрано')} <b>{number(accepted.length)}</b></span>
-                  <span>{tr('Вариант не выбран')} <b>{number(undecided)}</b></span>
-                  <span>{tr('Без вариантов')} <b>{number(missing)}</b></span>
-                  {pending > 0 && <span>{tr('Поиск не завершён')} <b>{number(pending)}</b></span>}
+                <div className="reviewStats" role="group" aria-label={tr('Итоги поиска')}>
+                  <button aria-pressed={reviewFilter === 'all'} onClick={() => reviewGroup('all')}>{tr('Все треки')} <b>{number(results.length)}</b></button>
+                  <button aria-pressed={reviewFilter === 'chosen'} onClick={() => reviewGroup('chosen')}>{tr('Выбрано')} <b>{number(accepted.length)}</b></button>
+                  {!!toReview && <button className="queueStart" aria-pressed={guided} onClick={() => reviewGroup('todo')}>
+                    {tr('Проверить по очереди')} <b>{number(toReview)}</b><ArrowRight />
+                  </button>}
+                  {undecided > toReview && <button aria-pressed={reviewFilter === 'skipped'} onClick={() => reviewGroup('skipped')}>
+                    {tr('Пропущено вручную')} <b>{number(undecided - toReview)}</b></button>}
+                  {!!missing && <button aria-pressed={reviewFilter === 'missing'} onClick={() => reviewGroup('missing')}>
+                    {tr('Без вариантов')} <b>{number(missing)}</b></button>}
+                  {pending > 0 && <button aria-pressed={reviewFilter === 'pending'} onClick={() => reviewGroup('pending')}>
+                    {tr('Поиск не завершён')} <b>{number(pending)}</b></button>}
                 </div>
-                {freeResults && !!undecided && <small className="reviewHint">
-                  {provider === 'Kworb' ? tr('В чартах нет данных об альбоме и длительности. Проверьте версию в Spotify.') :
-                    listenHits && provider !== 'pasted' ? tr('ListenBrainz даёт только ссылки. Откройте их в Spotify и выберите нужные записи.') : tr('Выберите нужные версии. Остальные треки можно пропустить.')}
-                </small>}
+                <small className="reviewHint">
+                  {reviewFilter === 'missing' || (!toReview && !chosen && missing) ?
+                    tr('Откройте «Найти вручную» и вставьте ссылку на трек из Spotify.') :
+                    !toReview ? (chosen ? tr('Выбранные треки готовы к переносу. Нажмите «Скопировать ссылки» и вставьте их в плейлист Spotify.') :
+                      tr('Выберите записи для переноса.')) :
+                    freeResults ?
+                      tr('Откройте ссылки в Spotify перед выбором. В перенос попадут только выбранные треки.') :
+                      chosen ? tr('Проверьте оставшиеся версии по очереди или скопируйте уже выбранные треки.') :
+                      tr('Слева — оригинал из Яндекса. Выберите подходящую версию Spotify справа.')}
+                </small>
                 <div className="reviewActions">
-                  {bulkAllowed && !!undecided && <button className="soft" onClick={() => confirm('bulk')}>
+                  {bulkAllowed && !!toReview && <button className="soft" onClick={() => confirm('bulk')}>
                     <Check />{tr('Массовый выбор')}
                   </button>}
                   {!!undoCount && <button className="undoBulk" onClick={() => applyBulk(null)}
@@ -1915,6 +1967,13 @@ function App() {
                     />
                       {tr('Оставить повторы')}{accepted.length > chosen && ` · ${number(accepted.length - chosen)}`}
                   </label>
+                <details className="reviewMeta">
+                  <summary>{tr('Детали поиска')}</summary>
+                  <span>{tr('С вариантами:')} {number(accepted.length + undecided)} {tr('из')} {number(state.Complete + pending)}</span>
+                  {!!listenHits && <span>ListenBrainz: {number(listenHits)}</span>}
+                  {!!chartHits && <span>Kworb: {number(chartHits)}</span>}
+                  {!state.offline && <span>{tr('Запросы:')} {number(state.Calls)} {tr('· Кэш:')} {number(state.Hits)}</span>}
+                </details>
                 <details className="copyHelp">
                   <summary>{tr('Как вставить в Spotify?')}</summary>
                   <p>

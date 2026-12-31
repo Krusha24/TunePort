@@ -1168,31 +1168,27 @@ button.dashboardLink {
   text-overflow: ellipsis;
 }
 .reviewStats {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: 8px 20px;
-  font-size: 13px;
-  color: var(--muted);
-  margin-bottom: 12px;
-}
-.reviewStats b {
-  font-weight: 500;
-  color: var(--ink);
-  margin-left: 4px;
-}
-.reviewStats span:first-child b {
-  color: var(--green);
-}
-.reviewMeta {
   clear: both;
   display: flex;
   flex-wrap: wrap;
-  gap: 5px 18px;
-  margin: 12px 0;
-  font-size: 13px;
-  color: #c5c1d0;
+  align-items: center;
+  gap: 5px;
+  margin: 14px 0 8px;
 }
+.reviewStats button { gap: 6px; padding: 6px 9px; }
+.reviewStats button[aria-pressed=true] { background: var(--line); color: var(--ink); }
+.reviewStats .queueStart { color: var(--accent); background: #9167e819; }
+.reviewStats .queueStart[aria-pressed=true] { background: #9167e82e; }
+.reviewStats svg { width: 15px; }
+.reviewStats b {
+  font-weight: 500;
+  color: var(--ink);
+}
+.reviewStats button:nth-child(2) b {
+  color: var(--green);
+}
+.reviewMeta { color: var(--muted); line-height: 1.65; }
+.reviewMeta span { display: block; }
 .reviewHint {
   display: block;
   line-height: 1.5;
@@ -1316,6 +1312,33 @@ label.track:hover {
   border: 0;
   padding: 2px 0;
 }
+.result .name strong, .result .name small {
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+.result .track .versionPicker {
+  width: 43%;
+  justify-content: space-between;
+  padding: 8px 10px;
+  text-align: left;
+  background: var(--panel);
+  color: var(--accent);
+}
+.versionPicker:disabled { color: var(--muted); }
+.result .track [aria-expanded=true] > svg { transform: rotate(180deg); }
+.versionInfo {
+  display: grid;
+  min-width: 0;
+  gap: 3px;
+  font-size: 13px;
+  font-weight: 400;
+  line-height: 1.45;
+  color: #ccc8d6;
+  overflow-wrap: anywhere;
+}
+.versionInfo strong { font-weight: 560; color: var(--ink); }
+.versionInfo small { color: #aaa6b6; }
+.versionInfo .different { color: #efbb82; }
 .result > small {
   color: #d2b278;
   display: block;
@@ -1681,14 +1704,14 @@ progress::-webkit-progress-value {
   padding: 6px;
   outline: none;
 }
-.versionNav, .diff {
+.versionNav {
   display: grid;
-  grid-template-columns: 1fr 1fr;
+  grid-template-columns: minmax(0, 2fr) minmax(0, 3fr);
   gap: 18px;
   position: relative;
   overflow-wrap: anywhere;
 }
-.versionNav strong {
+.versionNav > div > strong {
   display: flex;
   align-items: center;
   gap: 8px;
@@ -1698,32 +1721,24 @@ progress::-webkit-progress-value {
   width: 21px;
   height: 21px;
 }
-.versionNav .row {
-  position: absolute;
-  right: 0;
-  top: 0;
-  gap: 3px;
-  font-size: 12px;
+.original { padding-block: 12px; }
+.queueProgress { justify-content: space-between; margin-bottom: 6px; }
+.queueProgress small { color: var(--accent); }
+.variants { max-height: max(215px, 36vh); overflow: auto; scrollbar-width: thin; }
+.variant {
+  display: flex;
+  align-items: center;
+  border: 1px solid var(--line);
+  border-radius: 7px;
+  margin: 3px 1px 5px;
 }
-.versionNav button {
-  padding: 6px;
-}
-.diff small, .reason {
-  display: block;
-  margin: 10px 0 3px;
-  color: var(--muted);
-}
-.linkPreview {
-  padding-block: 12px;
-  border-bottom: 1px solid var(--line);
-}
-.linkPreview small { margin: 4px 0 0; }
-.different {
-  color: #efbb82;
-}
-.comparison:focus .decision .soft {
-  border-color: var(--purple);
-}
+.variant.active { border-color: var(--purple); background: #9167e80f; }
+.variant button { padding: 8px; }
+.variant button:focus-visible { outline-offset: -2px; }
+.inspect { flex: 1; align-items: flex-start; justify-content: flex-start; text-align: left; }
+.versionNumber { font-size: 12px; color: var(--accent); line-height: 1.6; }
+.versionNumber svg { color: var(--green); width: 15px; }
+.comparison:focus .variant.active { border-color: var(--accent); }
 .decision {
   flex-wrap: wrap;
   padding: 9px 0;
@@ -1733,11 +1748,13 @@ progress::-webkit-progress-value {
   margin-left: auto;
 }
 .reason {
-  margin-top: 16px;
+  display: block;
+  margin-top: 12px;
+  overflow-wrap: anywhere;
   color: var(--accent);
 }
 @media (max-height: 620px) {
-  .diff small, .reason {
+  .reason {
     margin-top: 5px;
   }
 }
@@ -1773,7 +1790,7 @@ progress::-webkit-progress-value {
   .comparison {
     scroll-margin-top: 10px;
   }
-  .reviewMeta, .reviewStats, .reviewHint {
+  .reviewStats, .reviewHint {
     margin-block: 6px;
     font-size: 12px;
   }
